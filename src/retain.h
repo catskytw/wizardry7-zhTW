@@ -21,9 +21,11 @@ typedef struct {
     Drawn at;
     int sx0, sy0, sx1, sy1;                  /* the game pixels behind the window pixels */
     uint32_t *src, *tile;                    /* those game pixels as they were, and what was shown */
+    uint32_t *bare;                          /* over the English: those pixels with the letters removed */
     uint8_t *ink;                            /* over the English: 1 = a pixel of a letter */
     uint32_t back[MAXBACK];                  /* the colours behind the letters */
     int nback;
+    int held;                                 /* the name of the carried item itself: it travels, never kept behind */
 } Kept;
 
 static int g_W, g_H;
@@ -53,7 +55,7 @@ static void retain_note(int x0, int y0, int x1, int y1, int ox0, int oy0, int ox
 
 static void kept_free(Kept *k)
 {
-    free(k->src); free(k->tile); free(k->ink);
+    free(k->src); free(k->tile); free(k->ink); free(k->bare);
     memset(k, 0, sizeof *k);
 }
 
@@ -75,12 +77,14 @@ static void kept_take(Kept *k, const Drawn *d, const uint8_t *dst, int pitch)
 {
     k->at = *d;
     k->nback = 0;
+    k->held = d->x0 == g_cx + CARRY_NAME && d->y0 >= g_cy && d->y1 <= g_cy + CARRY_H;
     k->sx0 = d->ox0 * GW / g_W; k->sx1 = (d->ox1 - 1) * GW / g_W + 1;
     k->sy0 = d->oy0 * GH / g_H; k->sy1 = (d->oy1 - 1) * GH / g_H + 1;
     int sw = k->sx1 - k->sx0, ow = d->ox1 - d->ox0, iw = d->x1 - d->x0;
     k->src = malloc((size_t)sw * (k->sy1 - k->sy0) * 4);
     k->tile = malloc((size_t)ow * (d->oy1 - d->oy0) * 4);
     k->ink = malloc((size_t)iw * (d->y1 - d->y0));
+    k->bare = malloc((size_t)iw * (d->y1 - d->y0) * 4);
     for (int y = k->sy0; y < k->sy1; y++)
         for (int x = k->sx0; x < k->sx1; x++)
             k->src[(y - k->sy0) * sw + x - k->sx0] = C[y][x] ? UNSEEN : F[y][x];
@@ -88,6 +92,7 @@ static void kept_take(Kept *k, const Drawn *d, const uint8_t *dst, int pitch)
         for (int x = d->x0; x < d->x1; x++) {
             int ink = !C[y][x] && F[y][x] != g_E[y][x];
             k->ink[(y - d->y0) * iw + x - d->x0] = (uint8_t)ink;
+            k->bare[(y - d->y0) * iw + x - d->x0] = g_E[y][x];
             if (!C[y][x]) add_back(k, g_E[y][x]);
         }
     for (int y = d->oy0; y < d->oy1; y++)
@@ -98,16 +103,28 @@ static void kept_take(Kept *k, const Drawn *d, const uint8_t *dst, int pitch)
 static int kept_state(const Kept *k)
 {
     const Drawn *d = &k->at;
-    int sw = k->sx1 - k->sx0, iw = d->x1 - d->x0, inked = 0, lost = 0, bare = 0;
-    int run = 0, run_ink = 0, intact = 0;
+    int sw = k->sx1 - k->sx0, iw = d->x1 - d->x0, inked = 0, lost = 0, bare = 0, under = 0;
+    int run = 0, run_ink = 0, intact = 0, columns = 0, flooded = 0;
     for (int x = d->x0; x < d->x1; x++) {
         int broken = 0, here = 0;
+        uint32_t letter = UNSEEN;                          /* the colour of the letter in this column */
+        for (int y = d->y0; y < d->y1; y++)
+            if (k->ink[(y - d->y0) * iw + x - d->x0]) letter = k->src[(y - k->sy0) * sw + x - k->sx0];
+        /* ground that turned into the letter's colour (a highlight bar of that colour): the letter is no more,
+         * although every one of its pixels is as it was */
+        if (letter != UNSEEN) {
+            columns++;
+            for (int y = d->y0; y < d->y1; y++)
+                if (!k->ink[(y - d->y0) * iw + x - d->x0] && !C[y][x] && !carried(x, y) && F[y][x] == letter &&
+                    k->src[(y - k->sy0) * sw + x - k->sx0] != letter) { flooded++; broken = 1; break; }
+        }
         for (int y = d->y0; y < d->y1; y++) {
             if (!k->ink[(y - d->y0) * iw + x - d->x0]) continue;
             inked++;
             uint32_t was = k->src[(y - k->sy0) * sw + x - k->sx0];
             if (C[y][x]) { broken = 1; continue; }
             if (F[y][x] == was) { here++; continue; }
+            if (!k->held && carried(x, y)) { under++; broken = 1; continue; }   /* hidden, whatever colour it shows */
             lost++;
             bare += is_back(k, F[y][x]);
             broken = 1;
@@ -116,9 +133,26 @@ static int kept_state(const Kept *k)
         else { run++; run_ink += here; }
         if (run >= 5 && run_ink >= 6) intact = 1;          /* about one letter, whole */
     }
-    if (!inked) return 0;
-    if (!lost) return 1;
+    if (!inked || flooded * 2 > columns) return 0;
+    if (!lost) return under ? 2 : 1;
     return intact && bare * 2 <= lost ? 2 : 0;              /* a window's dark edges count as bare too */
+}
+
+/* Letters still showing beside a carried item are wiped, although the word cannot be read and its Chinese cannot be
+ * painted there whole: no English peeps out around what the player holds. Before the other words are erased. */
+static void retain_erase(uint32_t E[GH][GW + 8])
+{
+    for (int i = 0; i < g_nkept; i++) {
+        const Kept *k = &g_kept[i];
+        const Drawn *d = &k->at;
+        if (k->held || !(d->x0 < g_cx + CARRY_W && g_cx < d->x1 && d->y0 < g_cy + CARRY_H && g_cy < d->y1) || !kept_state(k)) continue;
+        int sw = k->sx1 - k->sx0, iw = d->x1 - d->x0;
+        for (int y = d->y0; y < d->y1; y++)
+            for (int x = d->x0; x < d->x1; x++) {
+                int at = (y - d->y0) * iw + x - d->x0;
+                if (k->ink[at] && !C[y][x] && F[y][x] == k->src[(y - k->sy0) * sw + x - k->sx0]) E[y][x] = k->bare[at];
+            }
+    }
 }
 
 static int inside(const Drawn *d, int x, int y) { return x >= d->ox0 && x < d->ox1 && y >= d->oy0 && y < d->oy1; }

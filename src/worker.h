@@ -28,6 +28,15 @@ static int mail_apply(const Mail *m)
 {
     int redraw = 0;
     for (int i = 0; i < m->f7; i++) redraw |= panels_toggle();
+    if (m->f8) {
+        int no = box_dump();
+        if (no >= 0) {
+            wchar_t note[80];
+            _snwprintf(note, 80, L"已存下最近的畫面（zhtw\\flash\\%d）", no);
+            log_add(K_HINT, note, GetTickCount());
+            redraw = 1;
+        }
+    }
     if (m->wheel && g_panels_up) { g_scroll += m->wheel; redraw = 1; }
     if (m->recentre) { g_pan_x = g_pan_y = 0; g_pan_dirty = 1; }
     if (m->dx || m->dy) map_pan(m->dx, m->dy);

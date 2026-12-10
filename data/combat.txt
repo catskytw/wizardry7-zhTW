@@ -1,5 +1,5 @@
 # 戰鬥訊息的整句翻譯。每行「英文句型<Tab>中文句子」，由上往下比對，第一個符合的生效。
-# {who} 角色或怪物　{x} 武器、法術、道具　{n} 數字　{part} 身體部位
+# {who} 角色或怪物　{x} 武器、法術、道具　{n} 數字　{part} 身體部位　{item} 物品（白字也翻）
 # 角色名字（白字）一律照原樣顯示。改完要執行 build.py 才會生效。
 
 # 身體部位
@@ -130,3 +130,24 @@ PART	BASE	底座
 EVERY SURVIVOR EARNS {n} EXP	生還者各得 {n} 點經驗值
 YOU GAINED {n} HIT POINT!	生命值增加了 {n} 點！
 YOU GAINED {n} HIT POINTS!	生命值增加了 {n} 點！
+
+# 商人買賣與交涉
+ACCEPT {n} GP FOR	要以 {n} 金幣
+YOUR {item}?	賣掉你的{item}嗎？
+AMOUNT > {n}	金額 > {n}
+{who} ENTERS NEGOTIATIONS...	{who} 開始交涉……
+{who} LOOKS PLEASED!	{who} 看起來很滿意！
+{who} APPEARS RESERVED...	{who} 顯得有所保留……
+{who} BECOMES ANGRY!!	{who} 發火了！！
+{who} ATTACKS!	{who} 發動攻擊！
+{who} LEAVES...	{who} 離開了……
+{who} IS CHARMED!	{who} 被迷住了！
+({who} GOT AN ITEM)	（{who} 拿到一件物品）
+{who} HYPNOTIZED!	{who} 被催眠了！
+{who} BITTEN!	{who} 被咬了！
+{who} MAKES HIS MOVE...	{who} 出手了……
+{who} MAKES HER MOVE...	{who} 出手了……
+{who} STOLE AN ITEM!	{who} 偷到一件物品！
+{who} STOLE SOME GOLD!	{who} 偷到一些金幣！
+{who} GOT CAUGHT!	{who} 被抓包了！
+YOU LEARNED A NEW {item} SPELL!	你學會了新的{item}法術！

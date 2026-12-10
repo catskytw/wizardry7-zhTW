@@ -123,9 +123,9 @@ static int still_text(const Text *t)
 }
 
 typedef struct { int from, to; } Word;                  /* character positions */
-typedef struct { int nword; Word word[MAXCHARS / 2 + 1]; int a[4], b[4], literal; } Parse;   /* a..b: words bound to {} */
+typedef struct { int nword; Word word[MAXCHARS / 2 + 1]; int a[5], b[5], head[5], tail[5], literal; } Parse;   /* a..b: words bound to {} */
 
-static const char *g_slot[4] = { "{who}", "{x}", "{n}", "{part}" };
+static const char *g_slot[5] = { "{who}", "{x}", "{n}", "{part}", "{item}" };
 
 static const wchar_t *part_name(const Text *t, int from, int to)
 {
@@ -140,17 +140,21 @@ static int match_rule(const Text *t, const char *pat, int w, Parse *p)
     if (!*pat) return w == p->nword;
     if (w >= p->nword) return 0;
     int len = (int)strcspn(pat, " ");
-    for (int s = 0; s < 4; s++) {
-        if ((int)strlen(g_slot[s]) != len || memcmp(pat, g_slot[s], len)) continue;
+    for (int s = 0; s < 5; s++) {
+        int n = (int)strlen(g_slot[s]), head = 0;     /* punctuation may be stuck on: "({who}", "{item}?" */
+        while (head + n <= len && memcmp(pat + head, g_slot[s], n)) head++;
+        int tail = len - head - n;
+        if (tail < 0 || memcmp(t->ch + p->word[w].from, pat, head)) continue;
         for (int end = w + 1; end <= p->nword; end++) {
-            int from = p->word[w].from, to = p->word[end - 1].to, ok = 1;
+            int from = p->word[w].from + head, to = p->word[end - 1].to - tail, ok = 1;
+            if (to <= from || memcmp(t->ch + to, pat + head + n, tail)) continue;
             if (s == 2) {
                 ok = end == w + 1;
                 for (int i = from; ok && i < to; i++) ok = t->ch[i] >= '0' && t->ch[i] <= '9';
             }
             if (s == 3) ok = part_name(t, from, to) != NULL;
             if (!ok) continue;
-            p->a[s] = w; p->b[s] = end;
+            p->a[s] = w; p->b[s] = end; p->head[s] = head; p->tail[s] = tail;
             if (match_rule(t, pat + len, end, p)) return 1;
         }
         return 0;
@@ -171,11 +175,19 @@ static void add_chars(Sentence *s, const Text *t, int from, int to)
     for (int i = from; i < to && s->len < MAXOUT - 2; i++) { s->col[s->len] = t->col[i]; s->zh[s->len++] = (unsigned char)t->ch[i]; }
 }
 
-/* a name or thing: characters' names are written in white and stay as typed */
-static void add_name(Sentence *s, const Text *t, int from, int to)
+/* a name or thing: characters' names are written in white and stay as typed, unless the line says it is a thing */
+static void add_name(Sentence *s, const Text *t, int from, int to, int thing)
 {
-    if (to - from > 1 && t->ch[from] == '?') { add_chars(s, t, from, from + 1); from++; }
-    if ((t->col[from] & 0xF0F0F0) != 0xF0F0F0)
+    if (to - from > 1 && t->ch[from] == '?') {
+        /* an unidentified thing has its own word: "?SWORD" is not the skill SWORD behind a question mark */
+        for (int i = 0; i < g_nent; i++)
+            if (!g_ent[i].n2 && g_ent[i].n == to - from && !memcmp(g_ent[i].en, t->ch + from, to - from)) {
+                add_wide(s, g_ent[i].zh, t->col[from]);
+                return;
+            }
+        add_chars(s, t, from, from + 1); from++;
+    }
+    if (thing || (t->col[from] & 0xF0F0F0) != 0xF0F0F0)
         for (int i = 0; i < g_nent; i++)
             if (!g_ent[i].n2 && g_ent[i].n == to - from && !memcmp(g_ent[i].en, t->ch + from, to - from)) {
                 add_wide(s, g_ent[i].zh, t->col[from]);
@@ -252,16 +264,17 @@ static int make_sentence(const Text *t, Sentence *s)
         uint32_t col = t->col[p.word[p.literal < 0 ? 0 : p.literal].from];
         for (const wchar_t *z = g_rule[r].zh; *z && s->len < MAXOUT - 2;) {
             int slot = -1;
-            for (int k = 0; k < 4 && slot < 0; k++) {
+            for (int k = 0; k < 5 && slot < 0; k++) {
                 int n = 0;
                 while (g_slot[k][n] && z[n] == (wchar_t)g_slot[k][n]) n++;
                 if (!g_slot[k][n]) { slot = k; z += n; }
             }
             if (slot < 0) { wchar_t one[2] = { *z++, 0 }; add_wide(s, one, col); continue; }
-            int from = p.word[p.a[slot]].from, to = p.word[p.b[slot] - 1].to;
+            int from = p.word[p.a[slot]].from + p.head[slot], to = p.word[p.b[slot] - 1].to - p.tail[slot];
+            if (p.head[slot]) { wchar_t open[8] = { 0 }; for (int i = 0; i < p.head[slot] && i < 7; i++) open[i] = (unsigned char)t->ch[from - p.head[slot] + i]; if (wcscmp(open, L"(")) add_wide(s, open, col); }
             if (slot == 2) add_chars(s, t, from, to);
             else if (slot == 3) add_wide(s, part_name(t, from, to), t->col[from]);
-            else add_name(s, t, from, to);
+            else add_name(s, t, from, to, slot == 4);
         }
         tidy_spaces(s);
         return 1;

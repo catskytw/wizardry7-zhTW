@@ -30,6 +30,7 @@ typedef struct { uint8_t type, which, state; uint16_t x, y; int16_t xrel, yrel; 
 typedef struct { uint8_t type, which, button, state; uint16_t x, y; } SDL_Button;
 typedef struct { uint8_t type, which, state; struct { uint8_t scancode; int sym, mod; uint16_t unicode; } keysym; } SDL_Key;
 #define SDLK_F7 288
+#define SDLK_F8 289
 #define KMOD_CTRL 0x00C0
 #define KMOD_ALT 0x0300
 
@@ -59,9 +60,10 @@ static HMODULE g_self;
 static wchar_t g_dir[MAX_PATH];                 /* <dll folder>\zhtw */
 static wchar_t g_gamedir[MAX_PATH], g_fontface[64];
 static int g_story_cfg = 11, g_override, g_panels_cfg = 1, g_logsize_cfg = 17;
-static int g_scale = 0, g_textsize = 8, g_aspect43 = 1, g_capture = 0, g_debug = 0;
+static int g_scale = 0, g_textsize = 8, g_aspect43 = 1, g_capture = 0, g_debug = 0, g_record = 0;
 
-typedef struct { char en[56], en2[24]; int n, n2, w; wchar_t zh[64]; uint8_t *cov, *edge; int bw, bh, px; } Entry;
+/* o1, o2: where each line starts in the box; both 0 in a list, uneven where a two-line name is centred */
+typedef struct { char en[56], en2[24]; int n, n2, w, o1, o2; wchar_t zh[64]; uint8_t *cov, *edge; int bw, bh, px; } Entry;
 static Entry g_ent[MAXENT];
 static int g_nent;
 /* where to look for an entry: by two neighbouring letters of its first line, or by one for very short words */
@@ -141,6 +143,7 @@ static void load_data(void)
     g_aspect43 = GetPrivateProfileIntW(L"overlay", L"aspect43", 1, ini);
     g_capture = GetPrivateProfileIntW(L"overlay", L"capture", 0, ini);
     g_debug = GetPrivateProfileIntW(L"overlay", L"debug", 0, ini);
+    g_record = GetPrivateProfileIntW(L"overlay", L"record", 0, ini);
     g_panels_cfg = GetPrivateProfileIntW(L"overlay", L"panels", 1, ini);
     g_logsize_cfg = GetPrivateProfileIntW(L"overlay", L"logsize", 17, ini);
 
@@ -223,7 +226,16 @@ static void load_data(void)
                 *slash = 0;
             }
             e->w = (e->n > e->n2 ? e->n : e->n2) * CELL;
-            if (MultiByteToWideChar(CP_UTF8, 0, tab + 1, -1, e->zh, 64) > 0) index_entry(g_nent++);
+            if (MultiByteToWideChar(CP_UTF8, 0, tab + 1, -1, e->zh, 64) > 0) {
+                index_entry(g_nent++);
+                /* the heading of the item window centres the two lines; the lists set them under one another */
+                if (e->n2 && e->n != e->n2 && g_nent < MAXENT) {
+                    Entry *c = &g_ent[g_nent];
+                    *c = *e;
+                    c->o1 = (c->w - c->n * CELL) / 2; c->o2 = (c->w - c->n2 * CELL) / 2;
+                    index_entry(g_nent++);
+                }
+            }
         }
         p = next;
     }
@@ -280,6 +292,33 @@ static void find_pointer(void)
             }
     }
 }
+
+/*
+ * An item being carried hangs from the pointer: a small red corner, then its picture, name and number, all moving
+ * as one. The number is white like most labels, so over a button it looks like stray lettering; knowing where the
+ * carried thing is tells that it is in front.
+ */
+#define CARRY_W 90
+#define CARRY_H 18
+#define CARRY_NAME 16                          /* the item's name starts this far right of the corner */
+#define CARRY_INK 0xFF4545
+static int g_cx = -1000, g_cy = -1000;
+
+static void find_carried(void)
+{
+    static int gone;                          /* pictures in a row without the corner */
+    if (++gone > 3) g_cx = g_cy = -1000;      /* the game rubs it out and draws it again: it is still there */
+    for (int y = 1; y < GH - 3; y++)
+        for (int x = 1; x < GW - 3; x++) {
+#define RED(u, v) ((F[y + (v)][x + (u)] & 0xFFFFFF) == CARRY_INK)
+            if (!RED(0, 0)) continue;
+            if (RED(1, 0) && RED(2, 0) && RED(0, 1) && RED(1, 1) && RED(0, 2) && !RED(3, 0) && !RED(2, 1) &&
+                !RED(1, 2) && !RED(0, 3) && !RED(-1, 0) && !RED(0, -1)) { g_cx = x; g_cy = y; gone = 0; return; }
+#undef RED
+        }
+}
+
+static int carried(int x, int y) { return x >= g_cx && x < g_cx + CARRY_W && y >= g_cy && y < g_cy + CARRY_H; }
 
 /* bit (row*6+x) set where the 6x6 cell at (x,y) has colour col */
 static uint64_t cell_mask(int x, int y, uint32_t col)
@@ -367,16 +406,39 @@ static int is_word(const char *s, int n)
     return 0;
 }
 
+/* A label the game prints hard against its value when the value is long, with no room for a space:
+ * "RNKEXECUTIONER". Both halves are read where they stand. */
+static const char *const g_glued[] = { "RNK" };
+
+static int is_glued(const char *s, int n)
+{
+    for (int i = 0; i < (int)(sizeof g_glued / sizeof *g_glued); i++)
+        if ((int)strlen(g_glued[i]) == n && !memcmp(g_glued[i], s, n)) return 1;
+    return 0;
+}
+
+/* is such a label written in the cells ending at x? */
+static int glued_before(int y, int x, uint32_t col)
+{
+    for (int i = 0; i < (int)(sizeof g_glued / sizeof *g_glued); i++) {
+        int n = (int)strlen(g_glued[i]), k = 0;
+        while (k < n && x >= n * CELL && cell_mask(x - (n - k) * CELL, y, col) == g_glyph[g_glued[i][k] & 127]) k++;
+        if (k == n) return 1;
+    }
+    return 0;
+}
+
 /* Is the line s drawn with its left edge at (x0,y) in colour col? Pixels under the pointer are ignored. */
 static int verify_line(const char *s, int n, int x0, int y, uint32_t col)
 {
     int w = n * CELL, total = 0, seen = 0;
-    if (x0 < 0 || x0 + w > GW || y > GH - CELL) return 0;
+    if (x0 < 0 || x0 + w > GW || y >= GH) return 0;       /* a lower line may be cut by the edge, see verify */
     for (int k = 0; k < n; k++) {
         uint64_t m = s[k] == ' ' ? 0 : g_glyph[s[k] & 127];
         int lit = 0, shown = 0;
         for (int i = 0; i < CELL * CELL; i++) {
             int px = x0 + k * CELL + i % CELL, py = y + i / CELL, on = (int)((m >> i) & 1);
+            if (py >= GH) continue;
             total += on;
             lit += on;
             if (C[py][px]) continue;
@@ -390,14 +452,25 @@ static int verify_line(const char *s, int n, int x0, int y, uint32_t col)
     }
     if (seen * 2 < total) return 0;
     /* reject when the string is cut out of a longer word */
-    if (x0 >= CELL && hit_at(y, x0 - CELL, col) && !unknown_mark(y, x0 - CELL, col)) return 0;
-    if (hit_at(y, x0 + w, col)) return 0;
+    if (x0 >= CELL && hit_at(y, x0 - CELL, col) && !unknown_mark(y, x0 - CELL, col) && !glued_before(y, x0, col)) return 0;
+    if (hit_at(y, x0 + w, col) && !is_glued(s, n)) return 0;
     return 1;
 }
 
 static int verify(const Entry *e, int x0, int y, uint32_t col)
 {
-    return verify_line(e->en, e->n, x0, y, col) && (!e->n2 || verify_line(e->en2, e->n2, x0, y + CELL, col));
+    if (!verify_line(e->en, e->n, x0 + e->o1, y, col)) return 0;
+    if (!e->n2) return 1;
+    int ly = y + CELL;
+    if (ly > GH - 2 || !verify_line(e->en2, e->n2, x0 + e->o2, ly, col)) return 0;
+    if (ly <= GH - CELL) return 1;
+    /* the bottom edge cuts the lower line: the rows left must be enough to tell which name it is */
+    for (int i = 0; i < g_nent; i++) {
+        const Entry *o = &g_ent[i];
+        if (o != e && o->n2 && o->n == e->n && !memcmp(o->en, e->en, e->n) && strcmp(o->en2, e->en2) &&
+            verify_line(o->en2, o->n2, x0 + e->o1 - o->o1 + o->o2, ly, col)) return 0;
+    }
+    return 1;
 }
 
 static int ent_height(const Entry *e) { return e->n2 ? 2 * CELL : CELL; }
@@ -430,11 +503,12 @@ static int still_there(const Match *m)
     int lit = 0, covered = 0, odd = 0;
     for (int line = 0; line <= (e->n2 != 0); line++) {
         const char *s = line ? e->en2 : e->en;
-        int n = line ? e->n2 : e->n, y = m->y + line * CELL;
+        int n = line ? e->n2 : e->n, y = m->y + line * CELL, left = m->x + (line ? e->o2 : e->o1);
         for (int k = 0; k < n; k++) {
             uint64_t g = s[k] == ' ' ? 0 : g_glyph[s[k] & 127];
             for (int i = 0; i < CELL * CELL; i++) {
-                int px = m->x + k * CELL + i % CELL, py = y + i / CELL, on = (int)((g >> i) & 1);
+                int px = left + k * CELL + i % CELL, py = y + i / CELL, on = (int)((g >> i) & 1);
+                if (py >= GH) continue;
                 if (C[py][px]) { covered++; continue; }
                 if ((F[py][px] == m->col) != on) {
                     if (g_pseen || px < g_px - 12 || px > g_px + 24 || py < g_py - 12 || py > g_py + 24) return 0;
@@ -444,8 +518,8 @@ static int still_there(const Match *m)
                 lit += on;
             }
         }
-        if (m->x >= CELL && hit_at(y, m->x - CELL, m->col) && !unknown_mark(y, m->x - CELL, m->col)) return 0;
-        if (hit_at(y, m->x + n * CELL, m->col)) return 0;
+        if (left >= CELL && hit_at(y, left - CELL, m->col) && !unknown_mark(y, left - CELL, m->col) && !glued_before(y, left, m->col)) return 0;
+        if (hit_at(y, left + n * CELL, m->col) && !is_glued(s, n)) return 0;
     }
     /* nothing in the way: the normal reading of the frame stands */
     return (covered || odd) && odd <= 30 && lit >= 6;
@@ -470,6 +544,7 @@ static void keep_covered(void)
  * A word may stand next to other text only if that text is a number ("1 BITTERBUG", "STR 15") or is itself
  * translated ("SWINGS KATANA"). Anything else means it is part of a sentence we do not have: drop it.
  */
+#define MSGTOP 145
 static void prune_matches(void)
 {
     for (int again = 1; again;) {
@@ -477,21 +552,21 @@ static void prune_matches(void)
         for (int i = 0; i < g_nmatch; i++) {
             Match *m = &g_match[i];
             int named = !strncmp(g_ent[m->ent].en, "INCREASED ", 10);   /* always follows a character's name */
-            int w = g_ent[m->ent].n * CELL, lx = m->x - 2 * CELL, rx = m->x + w + CELL, ok = 1;
-            if (!named && lx >= 0 && hit_at(m->y, lx, m->col)) {
+            int w = g_ent[m->ent].n * CELL, at = m->x + g_ent[m->ent].o1, lx = at - 2 * CELL, rx = at + w + CELL, ok = 1;
+            if (!named && !glued_before(m->y, at, m->col) && lx >= 0 && hit_at(m->y, lx, m->col)) {
                 if (word_at(m->y, lx, m->col)) {
                     ok = 0;
                     for (int k = 0; k < g_nmatch; k++)
-                        if (g_match[k].y == m->y && g_match[k].x + g_ent[g_match[k].ent].n * CELL == m->x - CELL) ok = 1;
+                        if (g_match[k].y == m->y && g_match[k].x + g_ent[g_match[k].ent].o1 + g_ent[g_match[k].ent].n * CELL == at - CELL) ok = 1;
                 } else m->left = 1;
             }
-            if (ok && word_at(m->y, rx, m->col)) {
+            if (ok && !is_glued(g_ent[m->ent].en, g_ent[m->ent].n) && word_at(m->y, rx, m->col)) {
                 int nx = unknown_mark(m->y, rx, m->col) ? rx + CELL : rx;
                 ok = 0;
                 for (int k = 0; k < g_nmatch; k++)
                     if (g_match[k].y == m->y && g_match[k].x == nx) ok = 1;
             }
-            if (unknown_mark(m->y, m->x - CELL, m->col)) m->left = 1;   /* keep the Chinese against its "?" */
+            if (unknown_mark(m->y, at - CELL, m->col)) m->left = 1;   /* keep the Chinese against its "?" */
             if (!ok) { *m = g_match[--g_nmatch]; i--; again = 1; }
         }
     }
@@ -504,6 +579,7 @@ static void prune_matches(void)
              * same column as the line under it (a monster's name above "BODY 2 DAMAGE") without being a list */
             const Entry *e = &g_ent[g_match[i].ent];
             if (g_match[i].y >= 145 && !e->n2 && abs(2 * g_match[i].x + e->n * CELL - GW) <= CELL) continue;
+            if (e->o1 || e->o2) continue;                       /* centred by its own two lines */
             for (int k = 0; k < g_nmatch; k++)
                 if (!g_match[i].left && g_match[i].x == g_match[k].x && g_match[i].y != g_match[k].y &&
                     abs(g_match[i].y - g_match[k].y) <= 14 &&
@@ -513,6 +589,14 @@ static void prune_matches(void)
     /* the spell and item windows list from fixed columns; a list of one entry gives no hint by itself */
     for (int i = 0; i < g_nmatch; i++)
         if ((g_match[i].x == 157 || g_match[i].x == 177) && g_match[i].y >= 100) g_match[i].left = 1;
+    /* a merchant's goods, told by the price column: what a thing is for and its name stand either side of it. When
+     * the three rows on show say the same word, nothing else tells that this is a list */
+    for (int k = 0; k < g_nmatch; k++) {
+        if (g_match[k].x != 163 || g_match[k].y < MSGTOP || strcmp(g_ent[g_match[k].ent].en, "GP")) continue;
+        for (int i = 0; i < g_nmatch; i++)
+            if ((g_match[i].x == 115 || g_match[i].x == 197) && g_match[i].y >= MSGTOP) g_match[i].left = 1;
+        break;
+    }
     /* the class under each party member's name starts where the name does */
     for (int i = 0; i < g_nmatch; i++)
         if ((g_match[i].x == 9 || g_match[i].x == 261) && (g_match[i].y == 56 || g_match[i].y == 101 || g_match[i].y == 146))
@@ -571,11 +655,13 @@ static void under_pointer(void)
                 for (int k = 0; k < e->n; k++) {
                     int x0 = a->x - k * CELL;
                     if (e->en[k] != a->ch || x0 + e->n * CELL <= g_px || x0 >= g_px + 16) continue;
-                    if (verify(e, x0, y, a->col)) add_match(i, x0, y, a->col);
+                    if (verify(e, x0 - e->o1, y, a->col)) add_match(i, x0 - e->o1, y, a->col);
                 }
             }
         }
 }
+
+#include "covered.h"
 
 static int recognise(void)
 {
@@ -592,6 +678,7 @@ static int recognise(void)
     if (!any) return 0;
     memcpy(Fprev, F, sizeof F);
     find_pointer();
+    find_carried();
     for (int y = 0; y <= GH - CELL; y++) {
         int a = GW, b = -1;
         for (int k = 0; k < CELL; k++) {
@@ -607,13 +694,13 @@ static int recognise(void)
         for (int h = 0; h < g_nhit[y]; h++) {
             const Hit *a = &g_hit[y][h];
             for (int r = g_by1[a->ch & 127]; r; r = g_ref[r].next) {
-                int x0 = a->x - g_ref[r].k * CELL;
+                int x0 = a->x - g_ref[r].k * CELL - g_ent[g_ref[r].ent].o1;
                 if (verify(&g_ent[g_ref[r].ent], x0, y, a->col)) add_match(g_ref[r].ent, x0, y, a->col);
             }
             for (int j = h + 1; j < g_nhit[y] && g_hit[y][j].x <= a->x + CELL; j++) {
                 if (g_hit[y][j].x != a->x + CELL || g_hit[y][j].col != a->col) continue;
                 for (int r = g_by2[a->ch & 127][g_hit[y][j].ch & 127]; r; r = g_ref[r].next) {
-                    int x0 = a->x - g_ref[r].k * CELL;
+                    int x0 = a->x - g_ref[r].k * CELL - g_ent[g_ref[r].ent].o1;
                     if (verify(&g_ent[g_ref[r].ent], x0, y, a->col)) add_match(g_ref[r].ent, x0, y, a->col);
                 }
             }
@@ -622,11 +709,11 @@ static int recognise(void)
     keep_covered();
     prune_matches();
     drop_names();
+    covered_words();
     return 1;
 }
 
 /* ------------------------------------------------------------------ lines of the message window */
-#define MSGTOP 145
 #define MAXLINE 8
 #define MAXSEG 12
 typedef struct { int16_t y, x0, x1; } Line;
@@ -639,6 +726,14 @@ static int mark_at(int y, int x, uint32_t col)
     return 0;
 }
 
+/* a full stop or comma: a few pixels of the ink and no more */
+static int dot_at(int y, int x, uint32_t col)
+{
+    int n = 0;
+    for (int i = 0; i < CELL * CELL; i++) n += F[y + i / CELL][x + i % CELL] == col;
+    return n > 0 && n <= 4;
+}
+
 /* text centred on the screen below the 3-D view, whatever its colours: "SUN-C SWINGS KATANA" */
 static int find_lines(Line *out)
 {
@@ -646,13 +741,16 @@ static int find_lines(Line *out)
     for (int y = MSGTOP; y <= GH - CELL; y++)
         for (int i = 0; i < g_nhit[y];) {
             int x0 = g_hit[y][i].x, x = x0, letters = g_hit[y][i].ch >= 'A' && g_hit[y][i].ch <= 'Z';
+            uint32_t ink = g_hit[y][i].col;
             for (int k = i + 1; k < g_nhit[y]; k++) {
                 int dx = g_hit[y][k].x - x;
                 if (dx < CELL) continue;
                 if (dx != CELL && dx != 2 * CELL && !(dx == 3 * CELL && mark_at(y, x + CELL, g_hit[y][i].col))) break;
-                x = g_hit[y][k].x;
+                x = g_hit[y][k].x; ink = g_hit[y][k].col;
                 letters += g_hit[y][k].ch >= 'A' && g_hit[y][k].ch <= 'Z';
             }
+            /* "LEAVES...": the dots are too small to be read but are part of the line, and of where its middle is */
+            for (int k = 0; k < 3 && x + 2 * CELL <= 280 && dot_at(y, x + CELL, ink); k++) x += CELL;
             if (letters >= 2 && x0 >= 40 && x + CELL <= 280 && abs(x0 + x + CELL - GW) <= 12 && n < MAXLINE) {
                 out[n].y = (int16_t)y; out[n].x0 = (int16_t)x0; out[n].x1 = (int16_t)(x + CELL);
                 n++;
@@ -826,10 +924,10 @@ static int flat_background(const Match *m, int w, int h, uint32_t *out)
 {
     uint32_t col[6];
     int cnt[6], nc = 0, total = 0;
-    for (int y = m->y; y < m->y + h; y++)
+    for (int y = m->y; y < m->y + h && y < GH; y++)
         for (int x = m->x; x < m->x + w; x++) {
             uint32_t c = F[y][x];
-            if (c == m->col || C[y][x]) continue;
+            if (c == m->col || C[y][x] || g_front[y][x]) continue;
             total++;
             int k = 0;
             while (k < nc && col[k] != c) k++;
@@ -841,17 +939,33 @@ static int flat_background(const Match *m, int w, int h, uint32_t *out)
     return 0;
 }
 
+/* is colour bg to be seen at all around the letter in this cell? */
+static int shade_in(const Match *m, int x0, int y0, uint32_t bg)
+{
+    int n = 0, total = 0;
+    for (int y = y0; y < y0 + CELL && y < GH; y++)
+        for (int x = x0; x < x0 + CELL; x++) {
+            if (F[y][x] == m->col || C[y][x] || g_front[y][x]) continue;
+            total++;
+            n += F[y][x] == bg;
+        }
+    return !total || n * 4 >= total;
+}
+
 static void erase_box(uint32_t E[GH][GW + 8], const Match *m, int w, int h)
 {
     uint32_t bg = 0;
     int flat = flat_background(m, w, h, &bg);
-    for (int y = m->y; y < m->y + h; y++)
+    for (int y = m->y; y < m->y + h && y < GH; y++)
         for (int x = m->x; x < m->x + w; x++) {
             if (C[y][x] || F[y][x] != m->col) continue;
-            if (flat) { E[y][x] = bg; continue; }
+            /* the colour most of the word stands on, unless this letter is on other ground altogether: a long
+             * word can run from black onto a lit stretch of wall and would be left standing there in black */
+            if (flat && shade_in(m, x - (x - m->x) % CELL, y - (y - m->y) % CELL, bg)) { E[y][x] = bg; continue; }
             for (int d = 1; d <= CELL; d++) {
-                if (y - d >= 0 && F[y - d][x] != m->col && !C[y - d][x]) { E[y][x] = F[y - d][x]; break; }
-                if (y + d < GH && F[y + d][x] != m->col && !C[y + d][x]) { E[y][x] = F[y + d][x]; break; }
+                /* from E: a letter of the word underneath, already wiped, must not be copied back */
+                if (y - d >= 0 && F[y - d][x] != m->col && !C[y - d][x] && !g_front[y - d][x]) { E[y][x] = E[y - d][x]; break; }
+                if (y + d < GH && F[y + d][x] != m->col && !C[y + d][x] && !g_front[y + d][x]) { E[y][x] = E[y + d][x]; break; }
             }
         }
 }
@@ -870,6 +984,24 @@ static void erase_english(uint32_t E[GH][GW + 8])
         }
 }
 
+static int digit_at(int y, int x)
+{
+    for (int i = 0; i < g_nhit[y]; i++)
+        if (g_hit[y][i].x == x) return g_hit[y][i].ch >= '0' && g_hit[y][i].ch <= '9';
+    return 0;
+}
+
+/* the columns a label takes, in game pixels: the English box, or the Chinese where that is narrower ("WEAPON (S)") */
+static void label_span(const Match *m, int *x0, int *x1)
+{
+    const Entry *e = &g_ent[m->ent];
+    int zw = (int)wcslen(e->zh) * g_textsize;
+    *x0 = m->x; *x1 = m->x + e->w;
+    if (zw >= e->w) return;
+    if (!m->left) *x0 += (e->w - zw) / 2;
+    *x1 = *x0 + zw;
+}
+
 static void draw_chinese(uint8_t *dst, int pitch)
 {
     int px = g_textsize * g_H / 240;            /* textsize is in game pixels of the 4:3 picture */
@@ -881,7 +1013,9 @@ static void draw_chinese(uint8_t *dst, int pitch)
         int size = px;
         for (int k = 0; k < g_nmatch; k++) {   /* labels packed closer than the text is tall: shrink */
             const Match *o = &g_match[k];
-            if (k != i && !e->n2 && !g_ent[o->ent].n2 && abs(o->y - m->y) < (m->y >= MSGTOP && o->y >= MSGTOP ? 7 : 9) && o->x < m->x + e->w && m->x < o->x + g_ent[o->ent].w) size = px * 7 / 8;
+            int a0, a1, b0, b1;
+            label_span(m, &a0, &a1); label_span(o, &b0, &b1);
+            if (k != i && !e->n2 && !g_ent[o->ent].n2 && abs(o->y - m->y) < (m->y >= MSGTOP && o->y >= MSGTOP ? 7 : 9) && b0 < a1 && a0 < b1) size = px * 7 / 8;
         }
         if (e->bh == 0 || e->px != size) { free(e->cov); free(e->edge); render_entry(e, size); e->px = size; }
         sizes[i] = size;
@@ -896,6 +1030,14 @@ static void draw_chinese(uint8_t *dst, int pitch)
         int cx = (m->x * 2 + e->w - 1) * g_W / (2 * GW);
         int cy = (m->y * 2 + ent_height(e) - 1) * g_H / (2 * GH);
         int x0 = m->left ? m->x * g_W / GW - 1 : cx - e->bw / 2, y0 = cy - e->bh / 2;
+        for (int k = 0; k < g_nmatch; k++)  /* a rank title is a value like the figures under it: same right edge */
+            if (g_match[k].y == m->y && g_match[k].x < m->x && !strcmp(g_ent[g_match[k].ent].en, "RNK"))
+                x0 = (m->x + e->w) * g_W / GW - e->bw;
+        if (e->bw > e->w * g_W / GW) {      /* "15GP": the Chinese is wider and would sit on the figures */
+            int before = m->x >= CELL && digit_at(m->y, m->x - CELL), after = digit_at(m->y, m->x + e->n * CELL);
+            if (before && !after) x0 = m->x * g_W / GW;
+            if (after && !before) x0 = (m->x + e->w) * g_W / GW - e->bw;
+        }
         retain_note(m->x, m->y, m->x + e->w, m->y + ent_height(e), x0, y0, x0 + e->bw, y0 + e->bh);
         for (int y = 0; y < e->bh; y++) {
             int ty = y0 + y;
@@ -927,6 +1069,17 @@ static void log_matches(void)
     }
 }
 
+/* what stands in front of a covered word goes back over its Chinese (but not over the panels) */
+static void front_draw(uint8_t *dst, int pitch)
+{
+    for (int y = 0; y < g_H; y++) {
+        int sy = y * GH / g_H;
+        uint32_t *d = (uint32_t *)(dst + y * pitch);
+        for (int x = 0; x < g_W; x++)
+            if (g_front[sy][g_xmap[x]]) d[x] = F[sy][g_xmap[x]];
+    }
+}
+
 /* enlarge the game picture into dst (g_W x g_H, 32 bit) and put the Chinese on top */
 static void compose(uint8_t *dst, int pitch, const uint8_t *src, int spitch, int fw, int fh, int game)
 {
@@ -934,6 +1087,7 @@ static void compose(uint8_t *dst, int pitch, const uint8_t *src, int spitch, int
     if (game) {
         memcpy(E, F, sizeof F);
         plan_messages();
+        retain_erase(E);
         erase_english(E);
         story_erase(E);
         src = (const uint8_t *)E; spitch = (GW + 8) * 4;
@@ -951,6 +1105,7 @@ static void compose(uint8_t *dst, int pitch, const uint8_t *src, int spitch, int
     if (game) {
         draw_chinese(dst, pitch);
         story_draw(dst, pitch);
+        front_draw(dst, pitch);
         retain_apply(dst, pitch);
         panels_draw(dst, pitch);
         /* keep the mouse pointer on top of the new text */
@@ -963,6 +1118,51 @@ static void compose(uint8_t *dst, int pitch, const uint8_t *src, int spitch, int
     }
 }
 
+/*
+ * A flight recorder for pictures that go wrong for a moment, too short to be described: with record=1 the last
+ * distinct pictures are kept in memory and F8 writes them to zhtw\\flash\\N. offline.exe --seq plays them back.
+ */
+#define BOXLEN 300
+static uint32_t (*g_box)[GH][GW];
+static int g_boxpos, g_boxn;
+
+static void box_add(void)
+{
+    if (!g_record) return;
+    if (!g_box && !(g_box = malloc((size_t)BOXLEN * sizeof *g_box))) return;
+    for (int y = 0; y < GH; y++) memcpy(g_box[g_boxpos][y], F[y], GW * 4);     /* F has spare columns */
+    g_boxpos = (g_boxpos + 1) % BOXLEN;
+    if (g_boxn < BOXLEN) g_boxn++;
+}
+
+/* the number of the folder written, -1 if nothing was */
+static int box_dump(void)
+{
+    wchar_t dir[MAX_PATH], path[MAX_PATH];
+    int no = 0;
+    if (!g_box || !g_boxn) return -1;
+    _snwprintf(path, MAX_PATH, L"%ls\\flash", g_dir);
+    CreateDirectoryW(path, NULL);
+    for (;; no++) {
+        _snwprintf(dir, MAX_PATH, L"%ls\\flash\\%d", g_dir, no);
+        if (CreateDirectoryW(dir, NULL)) break;
+        if (GetLastError() != ERROR_ALREADY_EXISTS || no >= 99) return -1;
+    }
+    for (int k = 0; k < g_boxn; k++) {
+        _snwprintf(path, MAX_PATH, L"%ls\\%04d.bmp", dir, k);
+        FILE *f = _wfopen(path, L"wb");
+        if (!f) return -1;
+        BITMAPFILEHEADER fh = { 0x4D42, 54 + GW * GH * 4, 0, 0, 54 };
+        BITMAPINFOHEADER ih = { sizeof ih, GW, -GH, 1, 32, BI_RGB };
+        fwrite(&fh, sizeof fh, 1, f);
+        fwrite(&ih, sizeof ih, 1, f);
+        fwrite(g_box[(g_boxpos - g_boxn + k + BOXLEN) % BOXLEN], sizeof *g_box, 1, f);
+        fclose(f);
+    }
+    logf_("flash %d: %d pictures written", no, g_boxn);
+    return no;
+}
+
 /* take the 320x200 frame, recognise the text on it */
 static void read_frame(const uint8_t *src, int spitch)
 {
@@ -971,6 +1171,7 @@ static void read_frame(const uint8_t *src, int spitch)
         for (int x = 0; x < GW; x++) F[y][x] = r[x] & 0xFFFFFF;
     }
     if (recognise()) {
+        box_add();
         story_animate();
         story_recognise();
         g_pending = 1; g_changed_at = GetTickCount();
@@ -1140,6 +1341,9 @@ __declspec(dllexport) int SDL_PollEvent(void *ev)
             SDL_Key *k = ev;
             if (k->keysym.sym == SDLK_F7 && !(k->keysym.mod & (KMOD_CTRL | KMOD_ALT))) {
                 if (type == 2) { mail_open()->f7++; mail_close(); }
+                *(uint8_t *)ev = 0;
+            } else if (k->keysym.sym == SDLK_F8 && g_record && !(k->keysym.mod & (KMOD_CTRL | KMOD_ALT))) {
+                if (type == 2) { mail_open()->f8 = 1; mail_close(); }
                 *(uint8_t *)ev = 0;
             }
         } else if (type == 5 || type == 6) {

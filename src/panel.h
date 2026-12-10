@@ -212,8 +212,15 @@ static void log_collect(DWORD now)
         log_add(K_HINT, L"按 F7 顯示或收起這兩個視窗。滾輪翻看紀錄，地圖可以拖動。", now);
     }
 
+    static wchar_t was[3][600];              /* the paragraphs that were on screen the last time */
+    static int nwas;
     for (int i = 0; i < s_nblock; i++) {
         const wchar_t *zh = s_block[i].zh;
+        int old = 0;                             /* still there, or gone and back in a moment */
+        for (int k = 0; k < nwas; k++) old |= !wcscmp(was[k], zh);
+        for (int k = g_nlog - 1; !old && k >= 0 && k >= g_nlog - 4; k--)
+            old = now - g_log[k].at < 5000 && !wcscmp(g_log[k].text, zh);
+        if (old) continue;
         int last = -1;
         for (int k = g_nlog - 1; k >= 0 && last < 0; k--)
             if (g_log[k].kind == K_STORY || g_log[k].kind == K_TALK) last = k;
@@ -228,6 +235,8 @@ static void log_collect(DWORD now)
         }
         log_add(kind, zh, now);
     }
+    nwas = s_nblock < 3 ? s_nblock : 3;
+    for (int i = 0; i < nwas; i++) { wcsncpy(was[i], s_block[i].zh, 599); was[i][599] = 0; }
 
     if (!party_view() || !corners_free()) { nbefore = 0; return; }
     for (int i = 0; i < g_nmatch; i++) {

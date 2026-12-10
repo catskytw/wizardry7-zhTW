@@ -198,6 +198,7 @@ int wmain(int argc, wchar_t **argv)
                 if (o) { fwrite(&fh, sizeof fh, 1, o); fwrite(&ih, sizeof ih, 1, o); fwrite(out, sizeof out, 1, o); fclose(o); }
             }
         }
+        if (_wgetenv(L"BOXDUMP")) printf("BOX %d\n", box_dump());     /* what F8 would write (record=1) */
         if (_wgetenv(L"DRAG")) {                   /* press at x,y, move by dx,dy, let go; "r" = then right click */
             int x, y, dx, dy, right = 0;
             swscanf(_wgetenv(L"DRAG"), L"%d,%d,%d,%d,%d", &x, &y, &dx, &dy, &right);
