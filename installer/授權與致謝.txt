@@ -1,0 +1,31 @@
+授權與致謝
+==========
+
+使用範圍
+--------
+翻譯文字僅供非商業使用。請不要販售，也不要放進任何付費的東西裡。
+
+翻譯文字的來源
+--------------
+劇情、物品、怪物的繁體中文翻譯，是以 wicanr2 的 wizardry7-cht 專案
+（https://github.com/wicanr2/wizardry7-cht ，作者 wicanr2 / Wang Chun-Yu）為底，
+該專案採用 RRSAL-1.0 授權（限非商業使用；須保留授權條款、註明作者與來源、標示修改）。
+
+授權條款指定標示的原始出處：https://github.com/wicanr2/psychic_war_cht
+作品名稱：巫術7 繁體中文化（Wang Chun-Yu / wicanr2）；授權全文見 LICENSE-RRSAL-1.0.md。
+
+這是【修改版】，由 wizardry7-zhTW 專案貢獻者修改，並非原作者發行或認可。修改內容：
+  - 把劇情文字重新潤稿，約 1,400 段改寫；通讀兩遍並修正連貫性。
+  - 補上物品、怪物、技能、法術、戰鬥訊息等原專案沒有的詞和整句翻譯。
+  - 專有名詞統一（例如 Dracon 龍人、Rawulf 犬人、Holy Work 聖典、Thaumaturgy 魔法學）。
+  - 轉成本外掛使用的格式（zhtw\dict.txt、story.idx、combat.txt）。
+請保留這份致謝，並註明原作者。
+
+其他
+----
+  - 《Wizardry VII: Crusaders of the Dark Savant》的版權屬於其權利人（Sir-Tech 及後續權利人）。
+    本套件不含遊戲，也不含任何遊戲檔案；需要你自己合法取得的英文版。
+  - DOSBox 與 SDL 屬於各自的作者（DOSBox：GPL；SDL 1.2：LGPL）。本套件【不含】它們；
+    中文化外掛只是接在你自己的 SDL.dll 前面（原檔改名為 SDL_orig.dll，並由它處理所有一般工作）。
+  - 外掛程式本身的原始碼在「原始碼」資料夾，以 MIT 授權（見該資料夾的 LICENSE）；
+    上面的非商業限制針對翻譯文字。

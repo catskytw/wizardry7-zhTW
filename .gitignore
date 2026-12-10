@@ -1,0 +1,9 @@
+build/
+dist/
+__pycache__/
+*.pdb
+*.lib
+*.bmp
+story_review.tsv
+log.txt
+messages.txt

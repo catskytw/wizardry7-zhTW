@@ -1,0 +1,132 @@
+# 戰鬥訊息的整句翻譯。每行「英文句型<Tab>中文句子」，由上往下比對，第一個符合的生效。
+# {who} 角色或怪物　{x} 武器、法術、道具　{n} 數字　{part} 身體部位
+# 角色名字（白字）一律照原樣顯示。改完要執行 build.py 才會生效。
+
+# 身體部位
+PART	BACK	背部
+PART	WING	翅膀
+PART	TAIL	尾巴
+PART	HEAD	頭部
+PART	BODY	身體
+PART	LEG	腿部
+PART	LEGS	腿部
+PART	HAND	手部
+PART	FOOT	腳部
+PART	TRUNK	軀幹
+PART	BRANCH	枝幹
+PART	LIMB	肢體
+PART	POD	莢囊
+PART	VINE	藤蔓
+PART	ROOT	根部
+PART	TENTACLE	觸手
+PART	REAR	後部
+PART	MAIN C.P.U.	主處理器
+PART	STABILIZER	穩定器
+PART	VISOR	面罩
+PART	TORSO	軀幹
+PART	SERVO	伺服機構
+PART	TURRET	砲塔
+PART	BASE	底座
+
+# 傷害
+{part} {n} DAMAGE	{part}受到 {n} 點傷害
+{part} {n} DAMAGE CRITICAL!	{part}受到 {n} 點傷害，重創！
+{part} {n} CRITICAL!	{part}遭到重創，{n} 點傷害！
+{part} {n} CRITICAL	{part}遭到重創，{n} 點傷害
+{who} TAKES {n} DAMAGE	{who} 受到 {n} 點傷害
+{n} DAMAGE	{n} 點傷害
+
+# 結果與狀態
+{who} WHITHERS AND DIES!	{who} 枯萎而死！
+{who} DIES!	{who} 死了！
+{who} SLAIN!	{who} 被殺死了！
+{who} IS SLAIN	{who} 被殺死了
+{who} SLAIN	{who} 被殺死了
+{who} CRITICAL!	{who} 身受重創！
+{who} FALLS UNCONSCIOUS!	{who} 昏倒了！
+{who} TURNS TO STONE!	{who} 變成石頭了！
+{who} FALLS ASLEEP	{who} 睡著了
+{who} IS POISONED	{who} 中毒了
+{who} POISONED	{who} 中毒了
+{who} IS PARALYZED	{who} 麻痺了
+{who} PARALYZED	{who} 麻痺了
+{who} IS BLINDED	{who} 失明了
+{who} BLINDED	{who} 失明了
+{who} IS DISEASED	{who} 染病了
+{who} DISEASED!	{who} 染病了！
+{who} DISEASED	{who} 染病了
+{who} IS SILENCED	{who} 無法出聲了
+{who} SILENCED!	{who} 無法出聲了！
+{who} SILENCED	{who} 無法出聲了
+{who} IS FRIGHTENED	{who} 嚇壞了
+{who} FRIGHTENED	{who} 嚇壞了
+{who} IS NAUSEATED	{who} 覺得噁心
+{who} NAUSEOUS	{who} 覺得噁心
+{who} IS CURSED	{who} 受到詛咒
+{who} CURSED!	{who} 受到詛咒！
+{who} IRRITATED	{who} 渾身發癢
+{who} WEAKENED	{who} 虛弱了
+{who} SLOWED	{who} 動作變慢了
+{who} HELD!	{who} 動彈不得！
+{who} GOES INSANE!	{who} 發狂了！
+{who} BEWILDERED!	{who} 一臉茫然！
+{who} SUFFOCATED!	{who} 窒息而死！
+{who} CAPTURED!	{who} 被抓走了！
+{who} UNAFFECTED!	{who} 絲毫不受影響！
+{who} VANISHES!	{who} 消失了！
+{who} APPEARS!	{who} 出現了！
+{who} HEALED	{who} 的傷勢好轉了
+
+# 攻擊與行動
+{who} SWINGS {x}	{who} 揮起{x}攻擊
+{who} SWINGS	{who} 揮擊
+{who} THRUSTS {x}	{who} 挺起{x}突刺
+{who} THRUSTS	{who} 突刺
+{who} BASHES {x}	{who} 掄起{x}猛砸
+{who} BASHES	{who} 猛力砸來
+{who} MELEES {x}	{who} 用{x}近身攻擊
+{who} MELEES	{who} 撲上來纏鬥
+{who} THROWS {x}	{who} 擲出{x}
+{who} PUNCHES {x}	{who} 用{x}毆打
+{who} PUNCHES	{who} 揮拳攻擊
+{who} KICKS	{who} 起腳踢擊
+{who} LASHES {x}	{who} 揮{x}抽打
+{who} LASHES	{who} 抽打過來
+{who} SHOOTS {x}	{who} 用{x}射擊
+{who} FIRES {x}	{who} 用{x}開火
+{who} CLAWS	{who} 伸爪抓來
+{who} BITES	{who} 張口咬來
+{who} STINGS	{who} 螫了過來
+{who} TOUCHES	{who} 伸手觸碰
+{who} GRABS	{who} 伸手抓來
+{who} STOMPS	{who} 抬腳踐踏
+{who} CASTS {x}	{who} 施放{x}
+{who} PLAYS {x}	{who} 彈奏{x}
+{who} USES {x}	{who} 使用{x}
+{who} INVOKES {x}	{who} 發動{x}
+{who} INCANTS {x}	{who} 誦唸{x}
+{who} TOSSES {x}	{who} 拋出{x}
+{who} CONSUMES {x}	{who} 服下{x}
+{who} ABUSES {x}	{who} 勉強使用{x}
+{who} FUMBLES {x}	{who} 失手弄掉了{x}
+{who} FUMBLES	{who} 失手了
+{who} BREATHES {x}	{who} 噴出{x}
+{who} BREATHES	{who} 噴出吐息
+{who} SPRAYS {x}	{who} 噴灑{x}
+{who} SPITS {x}	{who} 吐出{x}
+{who} VOMITS {x}	{who} 嘔出{x}
+{who} EMITS {x}	{who} 放出{x}
+{who} SQUIRTS {x}	{who} 噴出{x}
+{who} SCREAMS!	{who} 發出尖叫！
+{who} CRIES!	{who} 發出嘶吼！
+{who} MISSES	{who} 沒有打中
+{who} ADVANCES	{who} 向前逼近
+{who} RETREATS	{who} 向後退開
+{who} HIDES	{who} 躲了起來
+{who} RUNS	{who} 逃跑了
+{who} CHANGES EQUIPMENT	{who} 更換裝備
+
+# 戰鬥結束與升級
+EVERY SURVIVOR EARNS {n} EXP	生還者各得 {n} 點經驗值
+YOU GAINED {n} HIT POINT!	生命值增加了 {n} 點！
+YOU GAINED {n} HIT POINTS!	生命值增加了 {n} 點！
