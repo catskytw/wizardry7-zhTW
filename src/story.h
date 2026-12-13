@@ -3,12 +3,16 @@
  * centred, one line every 12 pixel rows. Lines are decoded from the pixels, joined, looked up among the
  * translated paragraphs (zhtw\story.idx: place in the game's messages<TAB>Chinese, see msgdb.h) and redrawn
  * as wrapped Chinese.
- * Included by sdl_proxy.c (uses F, C, GW, GH, g_W, g_H).
+ * Some sentences are only completed while the game runs ("I heard a rumor about ..."). In story.idx a "*" among
+ * the places marks where the game puts something in, and {1}, {2}, {3} in the Chinese say where it goes; a line
+ * "=place<TAB>Chinese" is a name that may be put there.
+ * Included by sdl_proxy.c (uses F, C, GW, GH, g_W, g_H, g_ent).
  */
 #define SROWS 14
 #define SMID 0x0FFE                             /* rows 1..11 belong to one line only */
 #define MAXSLINE 10
 #define MAXPARA 16000
+#define ANIM_TOP 146                            /* the pictures reach row 145, the script starts here */
 
 static uint16_t s_col[128][12];                 /* glyph columns, bit r = row r */
 static int s_adv[128], s_w[128], s_bits[128];
@@ -19,8 +23,20 @@ typedef struct { char *key; int len; wchar_t *zh; } Para;
 static Para *s_para;
 static int s_npara;
 
+#define MAXSLOT 3
+#define MAXFILL 32                              /* letters and words one slot may hold */
+#define MAXFILLWORDS 5
+#define MAXTMPL 256
+#define MAXNAME 128
+/* lit[0], slot 1, lit[1], slot 2, ...: the fixed pieces of a sentence; the first and last may be empty */
+typedef struct { char *lit[MAXSLOT + 1]; int ln[MAXSLOT + 1], nslot, total; wchar_t *zh; } Tmpl;
+static Tmpl s_tmpl[MAXTMPL];
+static int s_ntmpl;
+static Para s_name[MAXNAME];
+static int s_nname;
+
 typedef struct { int y, x0, x1; char text[96]; } SLine;
-typedef struct { int x0, y0, x1, y1; wchar_t zh[600]; } SBlock;
+typedef struct { int x0, y0, x1, y1, sign; wchar_t zh[600]; } SBlock;
 static SBlock s_block[3];
 static int s_nblock;
 static uint32_t s_ink;                          /* colour of the story text on the current frame */
@@ -40,6 +56,169 @@ static int story_key(const char *in, char *out, int max)
 
 #include "msgdb.h"
 
+/*
+ * Signs beside doors: the same lettering on a plate under the view, each line centred. Their text is in the game's
+ * messages too ("#!" before the first line, "!" before the others); zhtw\signs.txt names them by message number.
+ * They are too short and too alike for the matching of paragraphs, so each is compared pixel for pixel.
+ */
+#define MAXSIGN 256
+#define SIGNLINES 3
+/* px: each line's columns as the game draws them, bit r = row r */
+typedef struct { int n, w[SIGNLINES], ink[SIGNLINES]; uint16_t *px[SIGNLINES]; wchar_t *zh; } Sign;
+static Sign s_sign[MAXSIGN];
+static int s_nsigns;
+
+/* one line of a sign, without the marks around it */
+static void sign_line(Sign *s, const char *from, const char *to)
+{
+    while (from < to && (*from == ' ' || *from == '_')) from++;
+    while (to > from && (strchr(" _@%]&", to[-1]) || (unsigned char)to[-1] < 32)) to--;
+    static uint16_t px[GW + 16];
+    memset(px, 0, sizeof px);
+    int w = 0, ink = 0;
+    for (const char *p = from; p < to && s->n < SIGNLINES; p++) {
+        int c = *p == '_' ? ' ' : *p & 127;
+        if (w + s_w[c] > GW - 20) return;
+        for (int i = 0; i < s_w[c]; i++) px[w + i] |= s_col[c][i];
+        w += s_adv[c];
+        ink += s_bits[c];
+    }
+    if (ink < 20 || s->n >= SIGNLINES) return;
+    s->px[s->n] = malloc((size_t)(w + 1) * sizeof **s->px);
+    memcpy(s->px[s->n], px, (size_t)(w + 1) * sizeof **s->px);
+    s->w[s->n] = w; s->ink[s->n] = ink; s->n++;
+}
+
+static void signs_load(void)
+{
+    long len = 0;
+    uint8_t *d = read_file(g_dir, L"signs.txt", &len);
+    if (!d) { logf_("no signs.txt"); return; }
+    char *p = (char *)d;
+    if (len >= 3 && !memcmp(p, "\xEF\xBB\xBF", 3)) p += 3;
+    while (*p && s_nsigns < MAXSIGN) {
+        char *eol = p + strcspn(p, "\r\n");
+        char *next = eol + strspn(eol, "\r\n");
+        *eol = 0;
+        char *tab = strchr(p, '\t');
+        long id = tab && *p != '#' ? strtol(p, NULL, 10) : -1;
+        const char *first = id >= 0 && id < MSG_IDS && s_raw[id] ? strstr(s_raw[id], "#!") : NULL;
+        if (first) {
+            Sign *s = &s_sign[s_nsigns];
+            s->n = 0;
+            for (long i = id; i < MSG_IDS && s_raw[i] && (i == id || s_raw[i][0] == '!'); i++) {
+                const char *from = i == id ? first + 2 : s_raw[i] + 1;
+                for (const char *to;; from = to + 1) {          /* "#!New City !CONSTABULARY": two in one */
+                    to = strchr(from, '!');
+                    /* a "!" that ends a word belongs to it ("Do Not Touch!"), one that starts a word is a mark */
+                    while (to && to > from && to[-1] != ' ' && to[1] != ' ') to = strchr(to + 1, '!');
+                    while (to && (!to[1] || to[1] == ' ')) to = strchr(to + 1, '!');
+                    sign_line(s, from, to ? to : from + strlen(from));
+                    if (!to) break;
+                }
+            }
+            int wn = MultiByteToWideChar(CP_UTF8, 0, tab + 1, -1, NULL, 0);
+            if (s->n && wn > 1) {
+                s->zh = malloc(wn * sizeof(wchar_t));
+                MultiByteToWideChar(CP_UTF8, 0, tab + 1, -1, s->zh, wn);
+                for (wchar_t *z = s->zh; *z; z++) if (*z == L'|') *z = L'\n';
+                s_nsigns++;
+            }
+        }
+        p = next;
+    }
+    free(d);
+    logf_("loaded %d signs", s_nsigns);
+}
+
+/* is this line written with its box at (x0, y)? Nothing missing, nothing more; the pointer may hide a part */
+static int sign_at(const uint16_t *want, int w, int x0, int y)
+{
+    if (x0 < 0 || x0 + w + 2 > GW) return 0;
+    int wrong = 0;
+    for (int i = 0; i <= w; i++)
+        for (int r = 0; r < SROWS && y + r < GH; r++) {
+            int on = want[i] >> r & 1;
+            if (C[y + r][x0 + i] || (!on && !(SMID >> r & 1))) continue;
+            if (s_bin[y + r][x0 + i] != on && ++wrong > 2) return 0;
+        }
+    return 1;
+}
+
+static int sign_find(SBlock *bk)
+{
+    int lit = 0, top = 0;                       /* on the plate: clear of the bars of the party at its sides */
+    for (int y = ANIM_TOP; y < GH; y++) {
+        for (int x = 62; x < GW - 62; x++) lit += s_bin[y][x];
+        if (lit && !top) top = y;
+    }
+    if (lit < 20) return 0;
+    const Sign *best = NULL;
+    int bink = 0, by0 = 0, by1 = 0, bx0 = 0, bx1 = 0;
+    for (int k = 0; k < s_nsigns; k++) {
+        const Sign *s = &s_sign[k];
+        int ink = 0;
+        for (int l = 0; l < s->n; l++) ink += s->ink[l];
+        /* overlapping columns of neighbouring letters make the pixels on screen a little fewer than the sum */
+        if (ink <= bink || lit > ink + 8 || lit * 10 < ink * 8) continue;
+        int y = 0, y0 = 0, x0 = GW, x1 = 0, l = 0;
+        for (; l < s->n; l++) {
+            int mid = (318 - s->w[l]) / 2, found = 0;
+            int from = l ? y + 10 : top - 6, to = l ? y + 15 : top;    /* a box starts just above its ink */
+            for (int yy = from; !found && yy <= to && yy < GH - 8; yy++)
+                for (int dx = -8; !found && dx <= 8; dx++)   /* spaces at an end count too */
+                    if (sign_at(s->px[l], s->w[l], mid + dx, yy)) {
+                        found = 1; y = yy;
+                        if (mid + dx < x0) x0 = mid + dx;
+                        if (mid + dx + s->w[l] > x1) x1 = mid + dx + s->w[l];
+                    }
+            if (!found) break;
+            if (!l) y0 = y;
+        }
+        if (l < s->n) continue;
+        best = s; bink = ink; by0 = y0; by1 = y + SROWS; bx0 = x0; bx1 = x1;
+    }
+    if (!best) return 0;
+    bk->x0 = bx0; bk->x1 = bx1; bk->y0 = by0; bk->y1 = by1; bk->sign = 1;
+    wcsncpy(bk->zh, best->zh, 599); bk->zh[599] = 0;
+    return 1;
+}
+
+static wchar_t *utf8_copy(const char *s)
+{
+    int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
+    if (n < 2) return NULL;
+    wchar_t *w = malloc(n * sizeof *w);
+    MultiByteToWideChar(CP_UTF8, 0, s, -1, w, n);
+    return w;
+}
+
+/* "place+*+place": a sentence with slots; 0 when this game does not have the pieces */
+static int tmpl_add(char *ref, const char *zh)
+{
+    static char en[1800], lit[MAXSLOT + 1][1800];
+    Tmpl t = { 0 };
+    int k = 0, n[MAXSLOT + 1] = { 0 };
+    for (char *tok = ref; tok;) {
+        char *plus = strchr(tok, '+');
+        if (plus) *plus++ = 0;
+        if (!strcmp(tok, "*")) {
+            if (k == MAXSLOT) return 0;
+            k++;
+        } else {
+            if (!msg_piece(tok, en, sizeof en)) return 0;
+            n[k] += story_key(en, lit[k] + n[k], (int)sizeof lit[k] - n[k]);
+        }
+        tok = plus;
+    }
+    for (int i = 0; i <= k; i++) t.total += n[i];
+    if (!t.total || s_ntmpl >= MAXTMPL || !(t.zh = utf8_copy(zh))) return 0;
+    for (int i = 0; i <= k; i++) { lit[i][n[i]] = 0; t.lit[i] = _strdup(lit[i]); t.ln[i] = n[i]; }
+    t.nslot = k;
+    s_tmpl[s_ntmpl++] = t;
+    return 1;
+}
+
 static void story_load(void)
 {
     long len = 0;
@@ -57,6 +236,7 @@ static void story_load(void)
         }
         s_w[c] = w; s_adv[c] = w - 1; s_bits[c] = bits;
     }
+    s_adv[' '] = f[16 + 2 * ' ' + 1] - 1;
     free(f);
     for (int c = 0; c < 128; c++) {
         int low = c >= 'A' && c <= 'Z' ? c + 32 : c;
@@ -82,21 +262,26 @@ static void story_load(void)
         if (tab && *p != '#') {
             *tab = 0;
             static char en[1800], key[1800];
-            int n = msg_piece(p, en, sizeof en) ? story_key(en, key, sizeof key) : 0;
-            unknown += !n;
-            int wn = MultiByteToWideChar(CP_UTF8, 0, tab + 1, -1, NULL, 0);
-            if (n >= 3 && wn > 1) {
-                Para *q = &s_para[s_npara++];
-                q->key = _strdup(key); q->len = n;
-                q->zh = malloc(wn * sizeof(wchar_t));
-                MultiByteToWideChar(CP_UTF8, 0, tab + 1, -1, q->zh, wn);
+            int name = *p == '=';
+            if (strchr(p, '*')) {
+                unknown += !tmpl_add(p, tab + 1);
+                p = next;
+                continue;
             }
+            int n = msg_piece(p + name, en, sizeof en) ? story_key(en, key, sizeof key) : 0;
+            unknown += !n;
+            wchar_t *zh = n >= (name ? 2 : 3) ? utf8_copy(tab + 1) : NULL;
+            if (zh && (!name || s_nname < MAXNAME)) {
+                Para *q = name ? &s_name[s_nname++] : &s_para[s_npara++];
+                q->key = _strdup(key); q->len = n; q->zh = zh;
+            } else free(zh);
         }
         p = next;
     }
     free(d);
+    signs_load();
     msg_free();
-    logf_("loaded %d story paragraphs", s_npara);
+    logf_("loaded %d story paragraphs, %d sentences with slots, %d names", s_npara, s_ntmpl, s_nname);
     if (unknown) logf_("%d story pieces are not in this copy of the game", unknown);
 }
 
@@ -215,6 +400,13 @@ static int has_gram(const char *hay, const char *needle_start)
     return strstr(hay, g) != NULL;
 }
 
+static const wchar_t *name_of(const char *s, int n)
+{
+    for (int i = 0; i < s_nname; i++)
+        if (s_name[i].len == n && !memcmp(s_name[i].key, s, n)) return s_name[i].zh;
+    return NULL;
+}
+
 /* Chinese for the screen text s (normalised); returns 0 when too little of it is known */
 static int story_lookup(const char *s, int n, wchar_t *zh, int zmax)
 {
@@ -224,6 +416,16 @@ static int story_lookup(const char *s, int n, wchar_t *zh, int zmax)
     static int last = -1;                       /* paragraph of the previous screen: its next page */
     if (last >= 0 && n >= 8 && s_para[last].len > n && strstr(s_para[last].key, s)) {
         wcsncpy(zh, s_para[last].zh, zmax - 1);
+        zh[zmax - 1] = 0;
+        return 1;
+    }
+    /* a name standing by itself is not to be taken for a piece of some paragraph that mentions it; it gives way to
+     * a paragraph that says just this ("General Yamo!") and to the last word of the one just shown ("you...") */
+    const wchar_t *who = name_of(s, n);
+    if (who && !(last >= 0 && s_para[last].len > n && !strcmp(s_para[last].key + s_para[last].len - n, s))) {
+        for (int i = 0; i < s_npara; i++)
+            if (s_para[i].len == n && !memcmp(s_para[i].key, s, n)) { who = s_para[i].zh; break; }
+        wcsncpy(zh, who, zmax - 1);
         zh[zmax - 1] = 0;
         return 1;
     }
@@ -285,6 +487,85 @@ static int story_lookup(const char *s, int n, wchar_t *zh, int zmax)
     return len > 0;
 }
 
+/* does s read as the sentence t? at[], len[]: what stands in its slots, from slot k at position pos on */
+static int tmpl_match(const Tmpl *t, const char *s, int n, int k, int pos, int *at, int *len)
+{
+    if (k == t->nslot) return pos == n;
+    int m = t->ln[k + 1];
+    for (int l = 1; l <= MAXFILL && pos + l + m <= n; l++) {
+        if (memcmp(s + pos + l, t->lit[k + 1], m)) continue;
+        at[k] = pos; len[k] = l;
+        if (tmpl_match(t, s, n, k + 1, pos + l + m, at, len)) return 1;
+    }
+    return 0;
+}
+
+/* monsters and things are not in story.idx but in the word list */
+static const wchar_t *word_of(const char *s, int n)
+{
+    for (int i = 0; i < g_nent; i++) {
+        char en[96], key[96];
+        snprintf(en, sizeof en, "%s %s", g_ent[i].en, g_ent[i].n2 ? g_ent[i].en2 : "");
+        if (story_key(en, key, sizeof key) == n && !memcmp(key, s, n)) return g_ent[i].zh;
+    }
+    return NULL;
+}
+
+/* the part of the screen text that holds letters from..from+n of its key, as written; returns its number of words */
+static int text_span(const char *text, int from, int n, char *out, int max)
+{
+    int seen = 0, len = 0, words = 1;
+    for (; *text && seen < from + n; text++) {
+        unsigned char c = (unsigned char)*text;
+        int letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+        if ((len || (letter && seen == from)) && len < max - 1) { out[len++] = (char)c; words += c == ' '; }
+        seen += letter;
+    }
+    out[len] = 0;
+    return words;
+}
+
+static int is_cjk(wchar_t c) { return c >= 0x3400 && c < 0xA000; }
+
+/* Chinese for a sentence the game completed while running: text as read, s its key */
+static int tmpl_lookup(const char *text, const char *s, int n, wchar_t *zh, int zmax)
+{
+    const Tmpl *best = NULL;
+    int at[MAXSLOT], len[MAXSLOT];
+    char fill[MAXSLOT][96];
+    for (int i = 0; i < s_ntmpl; i++) {
+        const Tmpl *t = &s_tmpl[i];
+        int a[MAXSLOT], l[MAXSLOT], ok = 1;
+        char f[MAXSLOT][96];
+        if ((best && t->total <= best->total) || n < t->total + t->nslot || memcmp(s, t->lit[0], t->ln[0])) continue;
+        if (!tmpl_match(t, s, n, 0, t->ln[0], a, l)) continue;
+        for (int k = 0; k < t->nslot; k++) ok &= text_span(text, a[k], l[k], f[k], sizeof f[k]) <= MAXFILLWORDS;
+        /* a few fixed letters ("... what?") say little: the question mark has to be there too */
+        if (!ok || (t->total < 8 && !strchr(text, '?'))) continue;
+        best = t;
+        memcpy(at, a, sizeof a); memcpy(len, l, sizeof l); memcpy(fill, f, sizeof f);
+    }
+    if (!best) return 0;
+    int out = 0;
+    for (const wchar_t *z = best->zh; *z && out < zmax - 1;) {
+        int k = z[0] == L'{' && z[1] >= L'1' && z[1] < L'1' + best->nslot && z[2] == L'}' ? z[1] - L'1' : -1;
+        if (k < 0) { zh[out++] = *z++; continue; }
+        z += 3;
+        const wchar_t *w = name_of(s + at[k], len[k]);
+        if (!w) w = word_of(s + at[k], len[k]);
+        if (w) {
+            while (*w && out < zmax - 1) zh[out++] = *w++;
+            continue;
+        }
+        /* not known (a word the player typed): as written, set off from the Chinese by a space */
+        if (out && is_cjk(zh[out - 1]) && out < zmax - 1) zh[out++] = L' ';
+        for (const char *c = fill[k]; *c && out < zmax - 1; c++) zh[out++] = (unsigned char)*c;
+        if (is_cjk(*z) && out < zmax - 1) zh[out++] = L' ';
+    }
+    zh[out] = 0;
+    return out > 0;
+}
+
 /* the script is drawn in yellow; fades use darker shades with green a little below red */
 static int story_colour(uint32_t c)
 {
@@ -327,7 +608,9 @@ static void story_recognise(void)
     memcpy(prev, s_bin, sizeof prev);
     previnc = s_ink;
     s_nblock = 0;
-    if (!s_ink || !s_npara) return;
+    if (!s_ink) return;
+    if (s_nsigns && sign_find(&s_block[0])) { s_nblock = 1; record_dump(); return; }
+    if (!s_npara) return;
 
     static SLine cand[GH];
     static int score[GH];
@@ -362,6 +645,7 @@ static void story_recognise(void)
         char text[1024], key[700];
         int len = 0;
         SBlock *bk = &s_block[s_nblock];
+        bk->sign = 0;
         bk->x0 = GW; bk->x1 = 0; bk->y0 = line[i].y; bk->y1 = line[j - 1].y + SROWS;
         for (int k = i; k < j; k++) {
             len += snprintf(text + len, sizeof text - len, "%s ", line[k].text);
@@ -369,7 +653,7 @@ static void story_recognise(void)
             if (line[k].x1 > bk->x1) bk->x1 = line[k].x1;
         }
         int n = story_key(text, key, sizeof key);
-        int ok = n >= 2 && story_lookup(key, n, bk->zh, 600);
+        int ok = n >= 2 && (story_lookup(key, n, bk->zh, 600) || tmpl_lookup(text, key, n, bk->zh, 600));
         if (g_debug) logf_("story %s: %s", ok ? "translated" : "UNTRANSLATED", text);
         if (ok) { s_nblock++; record_dump(); }
         i = j;
@@ -381,7 +665,6 @@ static void story_recognise(void)
  * into shades of the script yellow (or back) is such an animation: those pixels are not shown until they have
  * been translated, or have stayed still for a while (text we have no translation for).
  */
-#define ANIM_TOP 146                            /* the pictures reach row 145, the script starts here */
 #define ANIM_BAND 12                            /* line pitch of the script */
 #define ANIM_HOLD 700
 static uint8_t s_hide[GH][GW];
@@ -557,13 +840,14 @@ static void story_draw(uint8_t *dst, int pitch)
         int boxw = b->x1 - b->x0;
         int maxw = (boxw < 190 ? 190 : boxw) * g_W / GW;    /* 190: the room between the party panels */
         if (!bm->cov || wcscmp(bm->zh, b->zh)) {
-            int size = px;
+            int size = b->sign ? px * 6 / 5 : px;
             story_render(bm, b->zh, size, maxw);
             int room = (b->y1 - b->y0 + 12) * g_H / GH;
             while (bm->h > room && size > px * 3 / 4) story_render(bm, b->zh, --size, maxw);
         }
         int x0 = g_W / 2 - bm->w / 2;           /* the script is centred on the screen */
         int y0 = (b->y0 + 1) * g_H / GH;
+        if (b->sign) y0 = (b->y0 + b->y1) * g_H / (2 * GH) - bm->h / 2;     /* in the middle of the plate's text */
         if (y0 + bm->h > g_H) y0 = g_H - bm->h;
         if (y0 < 0) y0 = 0;
         retain_note(b->x0, b->y0, b->x1, b->y1, x0, y0, x0 + bm->w, y0 + bm->h);

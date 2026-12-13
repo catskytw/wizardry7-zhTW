@@ -17,7 +17,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(ROOT, 'src')
 DATA = os.path.join(ROOT, 'data')
 INSTALLER = os.path.join(ROOT, 'installer')
-TABLES = ('dict.txt', 'story.idx', 'combat.txt')
+TABLES = ('dict.txt', 'story.idx', 'combat.txt', 'signs.txt')
 
 
 def zig():
@@ -47,7 +47,7 @@ def write(path, text, bom=True):
 
 
 def main():
-    version = sys.argv[1] if len(sys.argv) > 1 else '0.4'
+    version = sys.argv[1] if len(sys.argv) > 1 else '0.5'
     name = f'Wizardry7_zhTW_v{version}'
     out = os.path.join(ROOT, 'dist', name)
     shutil.rmtree(out, ignore_errors=True)

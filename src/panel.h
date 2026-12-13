@@ -3,7 +3,7 @@
  *   left:  a log of what has been written on screen (story, talk, fighting, events), scrolled with the mouse wheel
  *   right: a map of the squares the party has walked, read live from the game's memory (read only); it can be
  *          dragged to look elsewhere, and comes back to the party on a right click or the party's next step
- * F7 shows and hides them. They are put away for the whole of a fight, and whenever the game uses a corner itself.
+ * F7 or ` shows and hides them. They are put away for the whole of a fight, and whenever the game uses a corner itself.
  *
  * Where the game keeps its position and map data was learned from the notes of the automappers by
  * DungeonCrawl-Classics (Wizardry67_AutomapMod) and bleggett (wiz67-automapper); the code here is our own.
@@ -209,13 +209,19 @@ static void log_collect(DWORD now)
 
     if (!hinted) {
         hinted = 1;
-        log_add(K_HINT, L"按 F7 顯示或收起這兩個視窗。滾輪翻看紀錄，地圖可以拖動。", now);
+        log_add(K_HINT, L"按 F7 或 ` 鍵（1 的左邊）顯示或收起這兩個視窗。滾輪翻看紀錄，地圖可以拖動。", now);
     }
 
     static wchar_t was[3][600];              /* the paragraphs that were on screen the last time */
     static int nwas;
     for (int i = 0; i < s_nblock; i++) {
+        static wchar_t one[600];
         const wchar_t *zh = s_block[i].zh;
+        if (s_block[i].sign) {                   /* the lines of a sign as one */
+            wcscpy(one, zh);
+            for (wchar_t *z = one; *z; z++) if (*z == L'\n') *z = L' ';
+            zh = one;
+        }
         int old = 0;                             /* still there, or gone and back in a moment */
         for (int k = 0; k < nwas; k++) old |= !wcscmp(was[k], zh);
         for (int k = g_nlog - 1; !old && k >= 0 && k >= g_nlog - 4; k--)
@@ -224,7 +230,7 @@ static void log_collect(DWORD now)
         int last = -1;
         for (int k = g_nlog - 1; k >= 0 && last < 0; k--)
             if (g_log[k].kind == K_STORY || g_log[k].kind == K_TALK) last = k;
-        int kind = wcschr(L"「『“\"", zh[0]) && zh[0] ? K_TALK : K_STORY;
+        int kind = s_block[i].sign ? K_EVENT : wcschr(L"「『“\"", zh[0]) && zh[0] ? K_TALK : K_STORY;
         if (last >= 0 && !wcscmp(g_log[last].text, zh) && (last == g_nlog - 1 || now - g_log[last].at < 5000)) continue;
         if (last >= 0 && last == g_nlog - 1 && now - g_log[last].at < 5000 && wcslen(g_log[last].text) >= 4 &&
             !wcsncmp(zh, g_log[last].text, wcslen(g_log[last].text))) {        /* more of it has appeared */
@@ -236,7 +242,10 @@ static void log_collect(DWORD now)
         log_add(kind, zh, now);
     }
     nwas = s_nblock < 3 ? s_nblock : 3;
-    for (int i = 0; i < nwas; i++) { wcsncpy(was[i], s_block[i].zh, 599); was[i][599] = 0; }
+    for (int i = 0; i < nwas; i++) {
+        wcsncpy(was[i], s_block[i].zh, 599); was[i][599] = 0;
+        for (wchar_t *z = was[i]; s_block[i].sign && *z; z++) if (*z == L'\n') *z = L' ';
+    }
 
     if (!party_view() || !corners_free()) { nbefore = 0; return; }
     for (int i = 0; i < g_nmatch; i++) {
@@ -522,11 +531,11 @@ static void map_render(Canvas *c, const MapState *s, int px)
 /* ------------------------------------------------------------------ putting them on screen */
 static int g_panels_up, g_panels_on = -1;   /* -1: not asked yet, as config.ini says */
 
-/* F7 */
+/* F7 or `: put away what is on the screen, otherwise ask for them: never turn off something that cannot be seen */
 static int panels_toggle(void)
 {
     if (g_fight) return 0;
-    g_panels_on = !(g_panels_on < 0 ? g_panels : g_panels_on);
+    g_panels_on = !g_panels_up;
     return 1;
 }
 

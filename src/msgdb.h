@@ -6,10 +6,11 @@
  */
 #define MSG_IDS 65536
 static char *s_msg[MSG_IDS];
+static char *s_raw[MSG_IDS];                    /* as written, of the messages a sign is made of */
 
 static void msg_free(void)
 {
-    for (int i = 0; i < MSG_IDS; i++) { free(s_msg[i]); s_msg[i] = NULL; }
+    for (int i = 0; i < MSG_IDS; i++) { free(s_msg[i]); s_msg[i] = NULL; free(s_raw[i]); s_raw[i] = NULL; }
 }
 
 static int msg_load(void)
@@ -26,7 +27,7 @@ static int msg_load(void)
         for (int k = 0; k <= more && id + k < MSG_IDS && p + 2 <= nd; k++) {
             int total = dbs[p], len = dbs[p + 1];
             if (p + 1 + total > nd) break;
-            char text[256];
+            char text[256], raw[256];
             int n = 0, out = 0, node = 0;
             for (long b = p + 2; b < p + 1 + total && out < len; b++)
                 for (int bit = 7; bit >= 0 && out < len; bit--) {
@@ -36,11 +37,13 @@ static int msg_load(void)
                     if (c < 0) { node = -c; continue; }
                     c &= 0xFF;
                     if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) text[n++] = (char)c;
-                    out++;
+                    raw[out++] = (char)c;
                     node = 0;
                 }
             text[n] = 0;
+            raw[out < 255 ? out : 255] = 0;
             if (!s_msg[id + k]) { s_msg[id + k] = _strdup(text); got++; }
+            if (!s_raw[id + k] && (raw[0] == '!' || raw[0] == '#' || raw[0] == '@')) s_raw[id + k] = _strdup(raw);
             p += 1 + total;
         }
     }

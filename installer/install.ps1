@@ -99,7 +99,7 @@ Copy-Item -LiteralPath (Join-Path $files 'SDL.dll') -Destination $sdl -Force
 
 $zh = Join-Path $DosBox 'zhtw'
 New-Item -ItemType Directory -Force $zh | Out-Null
-foreach ($n in 'dict.txt', 'story.idx', 'combat.txt') { Copy-Item -LiteralPath (Join-Path $files "zhtw\$n") -Destination $zh -Force }
+foreach ($n in 'dict.txt', 'story.idx', 'combat.txt', 'signs.txt') { Copy-Item -LiteralPath (Join-Path $files "zhtw\$n") -Destination $zh -Force }
 $ini = Join-Path $zh 'config.ini'
 if (Test-Path $ini) {
     $text = [IO.File]::ReadAllText($ini, $ansi)

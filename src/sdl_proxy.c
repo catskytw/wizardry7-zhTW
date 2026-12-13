@@ -30,6 +30,7 @@ typedef struct { uint8_t type, which, state; uint16_t x, y; int16_t xrel, yrel; 
 typedef struct { uint8_t type, which, button, state; uint16_t x, y; } SDL_Button;
 typedef struct { uint8_t type, which, state; struct { uint8_t scancode; int sym, mod; uint16_t unicode; } keysym; } SDL_Key;
 #define SDLK_F7 288
+#define SDLK_BACKQUOTE 96
 #define SDLK_F8 289
 #define KMOD_CTRL 0x00C0
 #define KMOD_ALT 0x0300
@@ -1337,9 +1338,9 @@ __declspec(dllexport) int SDL_PollEvent(void *ev)
             ax += m->xrel * g_fake->w; ay += m->yrel * g_fake->h;
             m->xrel = (int16_t)(ax / g_W); m->yrel = (int16_t)(ay / g_H);
             ax -= m->xrel * g_W; ay -= m->yrel * g_H;
-        } else if (type == 2 || type == 3) {      /* F7 is ours; with Ctrl or Alt it stays DOSBox's */
+        } else if (type == 2 || type == 3) {      /* F7 and ` are ours; with Ctrl or Alt they stay DOSBox's */
             SDL_Key *k = ev;
-            if (k->keysym.sym == SDLK_F7 && !(k->keysym.mod & (KMOD_CTRL | KMOD_ALT))) {
+            if ((k->keysym.sym == SDLK_F7 || k->keysym.sym == SDLK_BACKQUOTE) && !(k->keysym.mod & (KMOD_CTRL | KMOD_ALT))) {
                 if (type == 2) { mail_open()->f7++; mail_close(); }
                 *(uint8_t *)ev = 0;
             } else if (k->keysym.sym == SDLK_F8 && g_record && !(k->keysym.mod & (KMOD_CTRL | KMOD_ALT))) {

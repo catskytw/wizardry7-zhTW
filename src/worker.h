@@ -23,11 +23,29 @@ static void work_hold(void)
 
 static void work_release(void) { ReleaseSRWLockExclusive(&g_work_lock); }
 
+/* The panel keys are asked of Windows too: an input method can keep a key from ever reaching SDL */
+static int panel_key_pressed(void)
+{
+    static int held;
+    int down = ((GetAsyncKeyState(VK_F7) | GetAsyncKeyState(VK_OEM_3)) & 0x8000) != 0;
+    int fresh = down && !held;
+    held = down;
+    if (!fresh || ((GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_MENU)) & 0x8000)) return 0;
+    DWORD owner = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &owner);
+    return owner == GetCurrentProcessId();
+}
+
 /* what the player did to the overlay; 1 = it has to be drawn again at once */
 static int mail_apply(const Mail *m)
 {
     int redraw = 0;
-    for (int i = 0; i < m->f7; i++) redraw |= panels_toggle();
+    static DWORD toggled;
+    if (m->f7 && GetTickCount() - toggled > 250) {    /* one press may come both ways */
+        toggled = GetTickCount();
+        redraw |= panels_toggle();
+        logf_("panel key: panels %s%s", g_panels_on == 0 ? "off" : "on", g_fight ? " (in a fight: no change)" : "");
+    }
     if (m->f8) {
         int no = box_dump();
         if (no >= 0) {
@@ -80,6 +98,7 @@ static DWORD WINAPI worker(void *arg)
         memset(&g_mail, 0, sizeof g_mail);
         if (m.frame) { memcpy(frame, g_inbox, sizeof frame); g_have = 1; }
         ReleaseSRWLockExclusive(&g_mail_lock);
+        m.f7 += panel_key_pressed();
         if (g_real && g_have) {
             capture_tick();
             int redraw = mail_apply(&m) | m.frame;

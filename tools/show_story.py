@@ -38,11 +38,16 @@ def messages(folder):
 
 
 def english(msg, ref):
-    parts = []
-    for span in ref.split('+'):
+    parts, slots = [], 0
+    for span in ref.lstrip('=').split('+'):          # "=": a name that goes into a slot
+        if span == '*':                              # a slot the game fills in while running
+            slots += 1
+            parts.append(f'{{{slots}}}')
+            continue
         mid, first, count = (int(x) for x in span.split(':'))
         at = [i for i, c in enumerate(msg[mid]) if c in ALNUM][first:first + count]
-        tail = re.match(r'[^A-Za-z0-9~&]*', msg[mid][at[-1] + 1:]).group()
+        stop = r'[^A-Za-z0-9~&^$#]*' if '*' in ref else r'[^A-Za-z0-9~&]*'     # not the game's own slot mark
+        tail = re.match(stop, msg[mid][at[-1] + 1:]).group()
         text = re.sub(r'~.', '', msg[mid][at[0]:at[-1] + 1] + tail, flags=re.S)
         parts.append(''.join(c for c in text.replace('_', ' ').replace('&', ' ') if c >= ' ' and c not in '@|]'))
     return ' '.join(' '.join(parts).split())
