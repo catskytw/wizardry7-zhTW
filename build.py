@@ -47,7 +47,7 @@ def write(path, text, bom=True):
 
 
 def main():
-    version = sys.argv[1] if len(sys.argv) > 1 else '0.5'
+    version = sys.argv[1] if len(sys.argv) > 1 else '0.6'
     name = f'Wizardry7_zhTW_v{version}'
     out = os.path.join(ROOT, 'dist', name)
     shutil.rmtree(out, ignore_errors=True)

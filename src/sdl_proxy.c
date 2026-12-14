@@ -52,6 +52,7 @@ static int (*r_putenv)(const char *);
 #define GW 320
 #define GH 200
 #define CELL 6
+#define BUTTON_FACE 0xE3BA10                    /* the gold of the game's command buttons */
 #define MAXENT 4096
 #define MAXREF 100000
 #define MAXHIT 96
@@ -67,6 +68,7 @@ static int g_scale = 0, g_textsize = 8, g_aspect43 = 1, g_capture = 0, g_debug =
 typedef struct { char en[56], en2[24]; int n, n2, w, o1, o2; wchar_t zh[64]; uint8_t *cov, *edge; int bw, bh, px; } Entry;
 static Entry g_ent[MAXENT];
 static int g_nent;
+static uint8_t g_isitem[MAXENT];                /* the entry is the name of a thing that can be carried */
 /* where to look for an entry: by two neighbouring letters of its first line, or by one for very short words */
 typedef struct { int next; uint16_t ent; uint8_t k; } Ref;
 static Ref g_ref[MAXREF];
@@ -127,6 +129,35 @@ static uint8_t *read_file(const wchar_t *dir, const wchar_t *name, long *len)
     fclose(f);
     if (len) *len = n;
     return b;
+}
+
+/* The names in the 72-byte item records of SCENARIO.DBS, and the "?SWORD" of things not yet assayed: all that can be
+ * in the player's hand. A name is stored as drawn, with "/" where it takes two lines. */
+static void mark_items(void)
+{
+    long len = 0;
+    uint8_t *f = read_file(g_gamedir, L"SCENARIO.DBS", &len);
+    if (!f) logf_("cannot read SCENARIO.DBS from the game folder");
+    static char names[1024][25];
+    int n = 0;
+    for (long o = 896; f && o + 72 <= len && o < 60000 && n < 1024; o += 72) {
+        char *d = names[n];
+        memcpy(d, f + o, 24);
+        d[24] = 0;
+        for (char *p = d; *p; p++)
+            if (*p == '/') *p = ' ';
+        n += d[0] != 0;
+    }
+    free(f);
+    for (int i = 0; i < g_nent; i++) {
+        const Entry *e = &g_ent[i];
+        char full[96];
+        snprintf(full, sizeof full, e->n2 ? "%s %s" : "%s", e->en, e->en2);
+        for (char *p = full; *p; p++)
+            if (*p == '/') *p = ' ';
+        g_isitem[i] = full[0] == '?';
+        for (int k = 0; k < n && !g_isitem[i]; k++) g_isitem[i] = !strcmp(full, names[k]);
+    }
 }
 
 static void load_data(void)
@@ -241,11 +272,14 @@ static void load_data(void)
         p = next;
     }
     free(d);
+    mark_items();
     logf_("loaded %d entries, %d pointer sprites", g_nent, g_nptr);
 }
 
 /* ------------------------------------------------------------------ screen reading */
 static uint32_t F[GH][GW + 8], Fprev[GH][GW + 8];   /* 8 spare columns for 128-bit loads */
+static uint32_t Fraw[GH][GW + 8];                /* the screen itself; F may have the item and pointer taken out */
+static int g_fresh;                             /* a picture not looked at yet */
 static uint8_t C[GH][GW];                       /* 1 = covered by the mouse pointer */
 typedef struct { int16_t x; uint8_t ch; uint32_t col; } Hit;
 static Hit g_hit[GH][MAXHIT];
@@ -299,27 +333,24 @@ static void find_pointer(void)
  * as one. The number is white like most labels, so over a button it looks like stray lettering; knowing where the
  * carried thing is tells that it is in front.
  */
-#define CARRY_W 90
 #define CARRY_H 18
 #define CARRY_NAME 16                          /* the item's name starts this far right of the corner */
 #define CARRY_INK 0xFF4545
 static int g_cx = -1000, g_cy = -1000;
+static int g_cgone;                             /* pictures in a row without the corner */
 
 static void find_carried(void)
 {
-    static int gone;                          /* pictures in a row without the corner */
-    if (++gone > 3) g_cx = g_cy = -1000;      /* the game rubs it out and draws it again: it is still there */
+    if (++g_cgone > 3) g_cx = g_cy = -1000;      /* the game rubs it out and draws it again: it is still there */
     for (int y = 1; y < GH - 3; y++)
         for (int x = 1; x < GW - 3; x++) {
 #define RED(u, v) ((F[y + (v)][x + (u)] & 0xFFFFFF) == CARRY_INK)
             if (!RED(0, 0)) continue;
             if (RED(1, 0) && RED(2, 0) && RED(0, 1) && RED(1, 1) && RED(0, 2) && !RED(3, 0) && !RED(2, 1) &&
-                !RED(1, 2) && !RED(0, 3) && !RED(-1, 0) && !RED(0, -1)) { g_cx = x; g_cy = y; gone = 0; return; }
+                !RED(1, 2) && !RED(0, 3) && !RED(-1, 0) && !RED(0, -1)) { g_cx = x; g_cy = y; g_cgone = 0; return; }
 #undef RED
         }
 }
-
-static int carried(int x, int y) { return x >= g_cx && x < g_cx + CARRY_W && y >= g_cy && y < g_cy + CARRY_H; }
 
 /* bit (row*6+x) set where the 6x6 cell at (x,y) has colour col */
 static uint64_t cell_mask(int x, int y, uint32_t col)
@@ -606,9 +637,33 @@ static void prune_matches(void)
 
 /*
  * A character may be named after a dictionary word ("WARRIOR"). Names must stay as typed, so they are told apart
- * by where they stand; a word once seen as a name stays English in white (combat messages) too.
+ * by where they stand; the name of a party member stays English in white (combat messages) too.
+ *
+ * What is learned lasts the whole session, so only the party panels teach, where a class stands under every name. A
+ * single wrong reading anywhere else left the word GIVE in English on its button until the game was restarted.
  */
 static uint8_t g_isname[MAXENT];
+
+static int teaches_name(const Match *m)
+{
+    if (!((m->x == 9 || m->x == 261) && (m->y == 50 || m->y == 95 || m->y == 140))) return 0;
+    for (int i = 0; i < g_nmatch; i++)
+        if (g_match[i].x == m->x && g_match[i].y == m->y + CELL) return 1;
+    return 0;
+}
+
+/* a word on the gold face of a button is a command, whatever a character may be called */
+static int on_button(const Match *m)
+{
+    int ground = 0, gold = 0;
+    for (int y = m->y; y < m->y + CELL && y < GH; y++)
+        for (int x = m->x; x < m->x + g_ent[m->ent].w && x < GW; x++) {
+            if (C[y][x] || F[y][x] == m->col) continue;
+            ground++;
+            gold += (F[y][x] & 0xFFFFFF) == BUTTON_FACE;
+        }
+    return gold * 2 > ground;
+}
 
 static int in_name_place(const Match *m)
 {
@@ -629,12 +684,12 @@ static int in_name_place(const Match *m)
 static void drop_names(void)
 {
     for (int i = 0; i < g_nmatch; i++)          /* learn first: the order of the matches means nothing */
-        if (in_name_place(&g_match[i])) g_isname[g_match[i].ent] = 1;
+        if (teaches_name(&g_match[i])) g_isname[g_match[i].ent] = 1;
     for (int i = 0; i < g_nmatch; i++) {
         Match *m = &g_match[i];
         /* the pointer may hide the roster's "M-NIN", so a known name in the roster column counts too */
         if (in_name_place(m) ||
-            (g_isname[m->ent] && ((m->col & 0xFFFFFF) == 0xFFFFFF || (m->x == 150 && m->y >= 150)))) {
+            (g_isname[m->ent] && !on_button(m) && ((m->col & 0xFFFFFF) == 0xFFFFFF || (m->x == 150 && m->y >= 150)))) {
             *m = g_match[--g_nmatch]; i--;
         }
     }
@@ -662,24 +717,30 @@ static void under_pointer(void)
         }
 }
 
+#include "clean.h"
+#include "hand.h"
 #include "covered.h"
 
 static int recognise(void)
 {
-    int lo[GH], hi[GH], any = 0;               /* changed columns of each pixel row */
+    int lo[GH], hi[GH];                        /* changed columns of each pixel row */
+    if (!g_fresh) return 0;
+    for (int y = 0; y < GH; y++) memcpy(F[y], Fraw[y], GW * 4);
+    /* the pointer and the carried item are looked for on the screen as it is, then taken out of the picture */
+    find_pointer();
+    find_carried();
+    hand_find();
+    clean_apply();
     for (int y = 0; y < GH; y++) {
         lo[y] = GW; hi[y] = -1;
         if (!memcmp(F[y], Fprev[y], GW * 4)) continue;
         int a = 0, b = GW - 1;
         while (F[y][a] == Fprev[y][a]) a++;
         while (F[y][b] == Fprev[y][b]) b--;
-        lo[y] = a; hi[y] = b; any = 1;
+        lo[y] = a; hi[y] = b;
         for (int x = 0; x < GW; x++) D[y][x] = x + 1 < GW && F[y][x] != F[y][x + 1];
     }
-    if (!any) return 0;
     memcpy(Fprev, F, sizeof F);
-    find_pointer();
-    find_carried();
     for (int y = 0; y <= GH - CELL; y++) {
         int a = GW, b = -1;
         for (int k = 0; k < CELL; k++) {
@@ -710,6 +771,7 @@ static int recognise(void)
     keep_covered();
     prune_matches();
     drop_names();
+    hand_words();
     covered_words();
     return 1;
 }
@@ -834,7 +896,7 @@ static void save_capture(void)
     int diff = 0;
     for (int y = 0; y < GH; y++)
         for (int x = 0; x < GW; x++)
-            diff += Fprev[y][x] != g_saved[y][x] && !C[y][x];
+            diff += Fraw[y][x] != g_saved[y][x] && !C[y][x] && !g_arrow[y][x];
     if (diff < 200) return;                     /* only the pointer or a tiny detail moved */
     wchar_t path[MAX_PATH];
     if (g_capno < 0) {
@@ -853,9 +915,9 @@ static void save_capture(void)
     BITMAPINFOHEADER ih = { sizeof ih, GW, -GH, 1, 32, BI_RGB };
     fwrite(&fh, sizeof fh, 1, f);
     fwrite(&ih, sizeof ih, 1, f);
-    for (int y = 0; y < GH; y++) fwrite(Fprev[y], 4, GW, f);
+    for (int y = 0; y < GH; y++) fwrite(Fraw[y], 4, GW, f);
     fclose(f);
-    memcpy(g_saved, Fprev, sizeof g_saved);
+    memcpy(g_saved, Fraw, sizeof g_saved);
     g_saved_at = GetTickCount();
     g_capno++;
 }
@@ -871,7 +933,7 @@ static int g_ringpos, g_ringn;
 static void record_frame(void)
 {
     if (!g_capture) return;
-    for (int y = 0; y < GH; y++) memcpy(g_ring[g_ringpos][y], F[y], GW * 4);
+    for (int y = 0; y < GH; y++) memcpy(g_ring[g_ringpos][y], Fraw[y], GW * 4);
     g_ringtick[g_ringpos] = GetTickCount();
     g_ringpos = (g_ringpos + 1) % RING;
     if (g_ringn < RING) g_ringn++;
@@ -1003,10 +1065,44 @@ static void label_span(const Match *m, int *x0, int *x1)
     *x1 = *x0 + zw;
 }
 
-static void draw_chinese(uint8_t *dst, int pitch)
+static int word_px(void)
 {
     int px = g_textsize * g_H / 240;            /* textsize is in game pixels of the 4:3 picture */
-    if (!g_aspect43) px = g_textsize * g_H / GH;
+    return g_aspect43 ? px : g_textsize * g_H / GH;
+}
+
+/* a rendered entry, its letters in colour col with a dark edge */
+static void blit_word(uint8_t *dst, int pitch, const Entry *e, int x0, int y0, uint32_t col)
+{
+    for (int y = 0; y < e->bh; y++) {
+        int ty = y0 + y;
+        if (ty < 0 || ty >= g_H) continue;
+        uint32_t *row = (uint32_t *)(dst + ty * pitch);
+        for (int x = 0; x < e->bw; x++) {
+            int tx = x0 + x;
+            if (tx < 0 || tx >= g_W) continue;
+            int ea = e->edge[y * e->bw + x], ca = e->cov[y * e->bw + x];
+            if (!ea) continue;
+            uint32_t v = blend(row[tx], 0x3C2800, ea * 230 / 255);
+            row[tx] = blend(v, col, ca);
+        }
+    }
+}
+
+/* the name in the player's hand: in front of everything, so drawn after it, and never retain_note()d */
+static void hand_draw(uint8_t *dst, int pitch)
+{
+    if (g_hand < 0) return;
+    Entry *e = &g_ent[g_hand];
+    int px = word_px();
+    if (e->bh == 0 || e->px != px) { free(e->cov); free(e->edge); render_entry(e, px); e->px = px; }
+    int cy = (g_handy * 2 + ent_height(e) - 1) * g_H / (2 * GH);
+    blit_word(dst, pitch, e, (g_cx + CARRY_NAME) * g_W / GW - 1, cy - e->bh / 2, g_handcol);
+}
+
+static void draw_chinese(uint8_t *dst, int pitch)
+{
+    int px = word_px();
     int sizes[MAXMATCH], wide[MAXMATCH];        /* one word may be on screen twice, at two sizes */
     for (int i = 0; i < g_nmatch; i++) {
         const Match *m = &g_match[i];
@@ -1039,20 +1135,11 @@ static void draw_chinese(uint8_t *dst, int pitch)
             if (before && !after) x0 = m->x * g_W / GW;
             if (after && !before) x0 = (m->x + e->w) * g_W / GW - e->bw;
         }
-        retain_note(m->x, m->y, m->x + e->w, m->y + ent_height(e), x0, y0, x0 + e->bw, y0 + e->bh);
-        for (int y = 0; y < e->bh; y++) {
-            int ty = y0 + y;
-            if (ty < 0 || ty >= g_H) continue;
-            uint32_t *row = (uint32_t *)(dst + ty * pitch);
-            for (int x = 0; x < e->bw; x++) {
-                int tx = x0 + x;
-                if (tx < 0 || tx >= g_W) continue;
-                int ea = e->edge[y * e->bw + x], ca = e->cov[y * e->bw + x];
-                if (!ea) continue;
-                uint32_t v = blend(row[tx], 0x3C2800, ea * 230 / 255);
-                row[tx] = blend(v, m->col, ca);
-            }
-        }
+        g_noting = e->zh;
+        if (!at_carried_name(m->x, m->y))
+            retain_note(m->x, m->y, m->x + e->w, m->y + ent_height(e), x0, y0, x0 + e->bw, y0 + e->bh);
+        g_noting = NULL;
+        blit_word(dst, pitch, e, x0, y0, m->col);
     }
 }
 
@@ -1081,6 +1168,18 @@ static void front_draw(uint8_t *dst, int pitch)
     }
 }
 
+/* the item taken out of the picture goes back over the Chinese, but for the English of its name */
+static void item_draw(uint8_t *dst, int pitch)
+{
+    if (!g_cleaned) return;
+    for (int y = 0; y < g_H; y++) {
+        int sy = y * GH / g_H;
+        uint32_t *d = (uint32_t *)(dst + y * pitch);
+        for (int x = 0; x < g_W; x++)
+            if (g_moving[sy][g_xmap[x]] && !hand_letter_at(g_xmap[x], sy)) d[x] = Fraw[sy][g_xmap[x]];
+    }
+}
+
 /* enlarge the game picture into dst (g_W x g_H, 32 bit) and put the Chinese on top */
 static void compose(uint8_t *dst, int pitch, const uint8_t *src, int spitch, int fw, int fh, int game)
 {
@@ -1088,7 +1187,7 @@ static void compose(uint8_t *dst, int pitch, const uint8_t *src, int spitch, int
     if (game) {
         memcpy(E, F, sizeof F);
         plan_messages();
-        retain_erase(E);
+        hand_erase(E);                          /* first: other words copy ground from beside their letters */
         erase_english(E);
         story_erase(E);
         src = (const uint8_t *)E; spitch = (GW + 8) * 4;
@@ -1108,13 +1207,15 @@ static void compose(uint8_t *dst, int pitch, const uint8_t *src, int spitch, int
         story_draw(dst, pitch);
         front_draw(dst, pitch);
         retain_apply(dst, pitch);
+        item_draw(dst, pitch);
+        hand_draw(dst, pitch);
         panels_draw(dst, pitch);
         /* keep the mouse pointer on top of the new text */
         for (int y = 0; y < g_H; y++) {
             int sy = y * GH / g_H;
             uint32_t *d = (uint32_t *)(dst + y * pitch);
             for (int x = 0; x < g_W; x++)
-                if (C[sy][g_xmap[x]]) d[x] = F[sy][g_xmap[x]];
+                if (C[sy][g_xmap[x]] || g_arrow[sy][g_xmap[x]]) d[x] = Fraw[sy][g_xmap[x]];
         }
     }
 }
@@ -1125,13 +1226,18 @@ static void compose(uint8_t *dst, int pitch, const uint8_t *src, int spitch, int
  */
 #define BOXLEN 300
 static uint32_t (*g_box)[GH][GW];
+static uint8_t (*g_boxclean)[CLEAN_SIZE];       /* and the game's clean picture that came with each */
+static uint8_t g_boxhas[BOXLEN];
 static int g_boxpos, g_boxn;
 
 static void box_add(void)
 {
     if (!g_record) return;
     if (!g_box && !(g_box = malloc((size_t)BOXLEN * sizeof *g_box))) return;
-    for (int y = 0; y < GH; y++) memcpy(g_box[g_boxpos][y], F[y], GW * 4);     /* F has spare columns */
+    if (!g_boxclean) g_boxclean = malloc((size_t)BOXLEN * sizeof *g_boxclean);
+    for (int y = 0; y < GH; y++) memcpy(g_box[g_boxpos][y], Fraw[y], GW * 4);  /* Fraw has spare columns */
+    g_boxhas[g_boxpos] = g_boxclean && g_has_clean;
+    if (g_boxhas[g_boxpos]) memcpy(g_boxclean[g_boxpos], g_clean, CLEAN_SIZE);
     g_boxpos = (g_boxpos + 1) % BOXLEN;
     if (g_boxn < BOXLEN) g_boxn++;
 }
@@ -1157,7 +1263,13 @@ static int box_dump(void)
         BITMAPINFOHEADER ih = { sizeof ih, GW, -GH, 1, 32, BI_RGB };
         fwrite(&fh, sizeof fh, 1, f);
         fwrite(&ih, sizeof ih, 1, f);
-        fwrite(g_box[(g_boxpos - g_boxn + k + BOXLEN) % BOXLEN], sizeof *g_box, 1, f);
+        int slot = (g_boxpos - g_boxn + k + BOXLEN) % BOXLEN;
+        fwrite(g_box[slot], sizeof *g_box, 1, f);
+        fclose(f);
+        if (!g_boxhas[slot]) continue;
+        _snwprintf(path, MAX_PATH, L"%ls\\%04d.idx", dir, k);
+        if (!(f = _wfopen(path, L"wb"))) return -1;
+        fwrite(g_boxclean[slot], CLEAN_SIZE, 1, f);
         fclose(f);
     }
     logf_("flash %d: %d pictures written", no, g_boxn);
@@ -1167,10 +1279,20 @@ static int box_dump(void)
 /* take the 320x200 frame, recognise the text on it */
 static void read_frame(const uint8_t *src, int spitch)
 {
+    static uint8_t was[CLEAN_SIZE];
+    static int had;
+    uint32_t changed = 0;
     for (int y = 0; y < GH; y++) {
         const uint32_t *r = (const uint32_t *)(src + y * spitch);
-        for (int x = 0; x < GW; x++) F[y][x] = r[x] & 0xFFFFFF;
+        for (int x = 0; x < GW; x++) {
+            uint32_t c = r[x] & 0xFFFFFF;
+            changed |= c ^ Fraw[y][x];
+            Fraw[y][x] = c;
+        }
     }
+    g_fresh = changed || had != g_has_clean || (g_has_clean && memcmp(was, g_clean, CLEAN_SIZE));
+    had = g_has_clean;
+    if (g_has_clean) memcpy(was, g_clean, CLEAN_SIZE);
     if (recognise()) {
         box_add();
         story_animate();
@@ -1266,6 +1388,7 @@ __declspec(dllexport) SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint3
     g_fake = r_CreateRGBSurface(0, w, h, bpp, rm, gm, bm, 0);
     g_stage = r_CreateRGBSurface(0, w, h, 32, 0xFF0000, 0xFF00, 0xFF, 0);
     memset(Fprev, 0xFF, sizeof Fprev);          /* 0xFFFFFFFF never equals a masked pixel: full rescan */
+    memset(Fraw, 0xFF, sizeof Fraw);
     memset(g_nhit, 0, sizeof g_nhit);
     g_nmatch = 0;
     logf_("video mode %dx%d %dbpp flags %08x; picture %dx%d at %d,%d on %dx%d", w, h, bpp, (unsigned)flags, g_W, g_H, g_ox, g_oy,

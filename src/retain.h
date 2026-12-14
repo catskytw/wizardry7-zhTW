@@ -16,7 +16,8 @@
 #define MAXBACK 32
 #define UNSEEN 0xFF000000u                   /* the pointer stood here: what was behind it is not known */
 
-typedef struct { int x0, y0, x1, y1, ox0, oy0, ox1, oy1; } Drawn;   /* English: game pixels; o: window pixels */
+typedef struct { int x0, y0, x1, y1, ox0, oy0, ox1, oy1; const wchar_t *zh; } Drawn;   /* English: game pixels; o: window pixels; zh: a word */
+static const wchar_t *g_noting;              /* the word retain_note() is about to be told of */
 typedef struct {
     Drawn at;
     int sx0, sy0, sx1, sy1;                  /* the game pixels behind the window pixels */
@@ -25,7 +26,6 @@ typedef struct {
     uint8_t *ink;                            /* over the English: 1 = a pixel of a letter */
     uint32_t back[MAXBACK];                  /* the colours behind the letters */
     int nback;
-    int held;                                 /* the name of the carried item itself: it travels, never kept behind */
 } Kept;
 
 static int g_W, g_H;
@@ -39,7 +39,7 @@ static int g_ndrawn;
 static void retain_note(int x0, int y0, int x1, int y1, int ox0, int oy0, int ox1, int oy1)
 {
     if (g_ndrawn == MAXKEPT) return;
-    Drawn d = { x0 < 0 ? 0 : x0, y0 < 0 ? 0 : y0, x1 > GW ? GW : x1, y1 > GH ? GH : y1, ox0, oy0, ox1, oy1 };
+    Drawn d = { x0 < 0 ? 0 : x0, y0 < 0 ? 0 : y0, x1 > GW ? GW : x1, y1 > GH ? GH : y1, ox0, oy0, ox1, oy1, g_noting };
     if (d.x0 >= d.x1 || d.y0 >= d.y1) return;
     /* the window rectangle takes in the English too: that is where it was wiped out */
     if (d.x0 * g_W / GW < d.ox0) d.ox0 = d.x0 * g_W / GW;
@@ -77,7 +77,6 @@ static void kept_take(Kept *k, const Drawn *d, const uint8_t *dst, int pitch)
 {
     k->at = *d;
     k->nback = 0;
-    k->held = d->x0 == g_cx + CARRY_NAME && d->y0 >= g_cy && d->y1 <= g_cy + CARRY_H;
     k->sx0 = d->ox0 * GW / g_W; k->sx1 = (d->ox1 - 1) * GW / g_W + 1;
     k->sy0 = d->oy0 * GH / g_H; k->sy1 = (d->oy1 - 1) * GH / g_H + 1;
     int sw = k->sx1 - k->sx0, ow = d->ox1 - d->ox0, iw = d->x1 - d->x0;
@@ -103,7 +102,7 @@ static void kept_take(Kept *k, const Drawn *d, const uint8_t *dst, int pitch)
 static int kept_state(const Kept *k)
 {
     const Drawn *d = &k->at;
-    int sw = k->sx1 - k->sx0, iw = d->x1 - d->x0, inked = 0, lost = 0, bare = 0, under = 0;
+    int sw = k->sx1 - k->sx0, iw = d->x1 - d->x0, inked = 0, lost = 0, bare = 0;
     int run = 0, run_ink = 0, intact = 0, columns = 0, flooded = 0;
     for (int x = d->x0; x < d->x1; x++) {
         int broken = 0, here = 0;
@@ -115,7 +114,7 @@ static int kept_state(const Kept *k)
         if (letter != UNSEEN) {
             columns++;
             for (int y = d->y0; y < d->y1; y++)
-                if (!k->ink[(y - d->y0) * iw + x - d->x0] && !C[y][x] && !carried(x, y) && F[y][x] == letter &&
+                if (!k->ink[(y - d->y0) * iw + x - d->x0] && !C[y][x] && F[y][x] == letter &&
                     k->src[(y - k->sy0) * sw + x - k->sx0] != letter) { flooded++; broken = 1; break; }
         }
         for (int y = d->y0; y < d->y1; y++) {
@@ -124,7 +123,6 @@ static int kept_state(const Kept *k)
             uint32_t was = k->src[(y - k->sy0) * sw + x - k->sx0];
             if (C[y][x]) { broken = 1; continue; }
             if (F[y][x] == was) { here++; continue; }
-            if (!k->held && carried(x, y)) { under++; broken = 1; continue; }   /* hidden, whatever colour it shows */
             lost++;
             bare += is_back(k, F[y][x]);
             broken = 1;
@@ -134,25 +132,8 @@ static int kept_state(const Kept *k)
         if (run >= 5 && run_ink >= 6) intact = 1;          /* about one letter, whole */
     }
     if (!inked || flooded * 2 > columns) return 0;
-    if (!lost) return under ? 2 : 1;
+    if (!lost) return 1;
     return intact && bare * 2 <= lost ? 2 : 0;              /* a window's dark edges count as bare too */
-}
-
-/* Letters still showing beside a carried item are wiped, although the word cannot be read and its Chinese cannot be
- * painted there whole: no English peeps out around what the player holds. Before the other words are erased. */
-static void retain_erase(uint32_t E[GH][GW + 8])
-{
-    for (int i = 0; i < g_nkept; i++) {
-        const Kept *k = &g_kept[i];
-        const Drawn *d = &k->at;
-        if (k->held || !(d->x0 < g_cx + CARRY_W && g_cx < d->x1 && d->y0 < g_cy + CARRY_H && g_cy < d->y1) || !kept_state(k)) continue;
-        int sw = k->sx1 - k->sx0, iw = d->x1 - d->x0;
-        for (int y = d->y0; y < d->y1; y++)
-            for (int x = d->x0; x < d->x1; x++) {
-                int at = (y - d->y0) * iw + x - d->x0;
-                if (k->ink[at] && !C[y][x] && F[y][x] == k->src[(y - k->sy0) * sw + x - k->sx0]) E[y][x] = k->bare[at];
-            }
-    }
 }
 
 static int inside(const Drawn *d, int x, int y) { return x >= d->ox0 && x < d->ox1 && y >= d->oy0 && y < d->oy1; }

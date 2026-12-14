@@ -1,7 +1,6 @@
 /*
- * A word with something in front of it that was never there while it could be read: the item the player carries
- * (its picture and name hang from the pointer) over a button that lights up at that moment, or over a list the game
- * has just redrawn. keep_covered() cannot help then, the word has changed colour or the previous frame is not like
+ * A word with something in front of it that was never there while it could be read: a window or a screen still being
+ * drawn over a button that lights up at that moment, or over a list the game has just redrawn. keep_covered() cannot help then, the word has changed colour or the previous frame is not like
  * this one. What can: the same word was read at this very place before, and what is missing from it now is hidden
  * by something that is neither its ink nor the colour behind it. A different word in that place would differ from it
  * in those two colours only, and is refused.
@@ -14,6 +13,7 @@
 #define AROUND 4
 typedef struct {                          /* where a word has been read */
     int ent, x, y, left, nbg;
+    uint32_t col;                          /* the colour it was read in */
     uint32_t bg[MAXBG];
     int x0, y0, x1, y1;                   /* the word with its surroundings, as it was: */
     uint32_t *was;
@@ -64,7 +64,7 @@ static void place_note(const Match *m)
         g_placenext = (g_placenext + 1) % MAXPLACE;
         if (g_nplace < MAXPLACE) g_nplace++;
     }
-    s->ent = m->ent; s->x = m->x; s->y = m->y; s->left = m->left; s->nbg = 0;
+    s->ent = m->ent; s->x = m->x; s->y = m->y; s->left = m->left; s->col = m->col; s->nbg = 0;
     for (int line = 0; line <= (e->n2 != 0); line++)
         for (int y = 0; y < CELL && m->y + line * CELL + y < GH; y++)
             for (int x = 0; x < (line ? e->n2 : e->n) * CELL; x++) {
@@ -112,7 +112,7 @@ static int covered_at(const Place *s, uint32_t *out)
     /* A highlight bar changes the ground under a whole row. That is not something in front of the word: taken for
      * one, a longer word remembered here ("SAVANT GUARDS") was found "behind" the bar under the shorter one. */
     uint32_t most = 0;
-    int ground = 0, votes = 0, same = 0;
+    int ground = 0, votes = 0, same = 0, inked = 0;
     for (int pass = 0; pass < 2; pass++)         /* the majority colour, then how much of the ground it is */
         for (int line = 0; line <= (e->n2 != 0); line++)
             /* the letters are five rows high, and so is the game's highlight bar */
@@ -121,10 +121,15 @@ static int covered_at(const Place *s, uint32_t *out)
                     int px = s->x + line_at(e, line) + x, py = s->y + line * CELL + y;
                     if (place_lit(e, line, x, y) || C[py][px] || g_ontop[py][px]) continue;
                     uint32_t c = F[py][px];
-                    if (pass) { ground++; same += c == most; }
+                    if (pass) { ground++; same += c == most; inked += c == ink; }
                     else if (!votes) { most = c; votes = 1; }
                     else votes += c == most ? 1 : -1;
                 }
+    /* "Letters" in the colour of much of what is around them are no letters, and no word turns black, the colour of
+     * the background, that was not black. Such black lettering "found" behind a carried item painted a long gone CANCEL
+     * button on the inventory. */
+    if (ground && inked * 3 >= ground) return 0;
+    if (!(ink & 0xFFFFFF) && (s->col & 0xFFFFFF)) return 0;
     if (most != ink && !place_bg(s, most) && same * 8 >= ground * 7) g_newbg = most;
     int total = 0, seen = 0, hidden = 0, stray = 0, shaped = 0;
     for (int line = 0; line <= (e->n2 != 0); line++)
@@ -145,7 +150,6 @@ static int covered_at(const Place *s, uint32_t *out)
                 if (c != ink && !place_bg(s, c)) { hidden++; continue; }
                 /* on new ground a letter that is not there is simply not there: another word stands here now */
                 if (on && c == g_newbg) return 0;
-                if (c == ink && carried(px, py)) { hidden++; continue; }      /* the carried item's number */
                 if (!near_front(s, px, py, ink)) return 0;
                 stray += !on;
             }
@@ -177,9 +181,10 @@ static int boxes_meet(const Match *m, const Place *s)
            s->y < m->y + ent_height(&g_ent[m->ent]) && m->y < s->y + ent_height(&g_ent[s->ent]);
 }
 
-/* the words read this frame, but for the one just put first */
+/* the words read this frame, but for the one just put first; the name in the hand, if still there, is one of them */
 static int in_another_word(int x, int y)
 {
+    if (!g_cleaned && in_hand_name(x, y)) return 1;
     for (int i = 1; i < g_nmatch; i++) {
         const Match *m = &g_match[i];
         if (x >= m->x && x < m->x + g_ent[m->ent].w && y >= m->y && y < m->y + ent_height(&g_ent[m->ent])) return 1;
@@ -190,7 +195,8 @@ static int in_another_word(int x, int y)
 static void covered_words(void)
 {
     memset(g_front, 0, sizeof g_front);
-    for (int i = 0; i < g_nmatch; i++) place_note(&g_match[i]);
+    for (int i = 0; i < g_nmatch; i++)
+        if (!at_carried_name(g_match[i].x, g_match[i].y)) place_note(&g_match[i]);
     for (int i = 0; i < g_nplace; i++) {
         const Place *s = &g_place[i];
         const Entry *e = &g_ent[s->ent];

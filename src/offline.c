@@ -37,6 +37,22 @@ static int load_frame(const wchar_t *path, uint32_t fr[GH][GW])
     return ok;
 }
 
+/* the game's clean picture recorded beside a frame: the same name ending in .idx */
+static void load_clean(const wchar_t *frame)
+{
+    wchar_t path[MAX_PATH];
+    wcsncpy(path, frame, MAX_PATH - 1);
+    path[MAX_PATH - 1] = 0;
+    wchar_t *dot = wcsrchr(path, L'.');
+    g_has_clean = 0;
+    if (!dot || dot - path > MAX_PATH - 5) return;
+    wcscpy(dot, L".idx");
+    FILE *f = _wfopen(path, L"rb");
+    if (!f) return;
+    g_has_clean = fread(g_clean, 1, CLEAN_SIZE, f) == CLEAN_SIZE;
+    fclose(f);
+}
+
 /* Move the mouse pointer over a still picture, pixel by pixel, and report every position where the words below
  * pixel row 150 differ from those read without it. The pointer is cut out of the second picture. */
 static int sweep(const wchar_t *base_path, const wchar_t *ptr_path)
@@ -120,6 +136,7 @@ int wmain(int argc, wchar_t **argv)
         if (f) { if (fread(ds, 1, sizeof ds, f) == sizeof ds) g_ds_test = ds; fclose(f); }
     }
     memset(Fprev, 0xFF, sizeof Fprev);
+    memset(Fraw, 0xFF, sizeof Fraw);
     if (!wcscmp(argv[3], L"--scan") && argc > 4) {   /* hide a saved segment in a big block and look for it as in DOSBox */
         size_t size = 17 * 1024 * 1024, at = wcstoul(argv[4], NULL, 0);
         uint8_t *mem = VirtualAlloc(NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
@@ -137,6 +154,26 @@ int wmain(int argc, wchar_t **argv)
                found == mem + at ? "found" : "NOT FOUND", at, (t1.QuadPart - t0.QuadPart) * 1000.0 / q.QuadPart,
                s.ok, s.kit, s.level, s.quadrant, s.x, s.y, s.dir);
         return found != mem + at;
+    }
+    if (!wcscmp(argv[3], L"--locate") && argc > 5) {  /* a saved piece of guest memory, the offset of DS in it, a frame */
+        static uint32_t fr[GH][GW];
+        size_t size = 0x110000, ds = wcstoul(argv[5], NULL, 0);
+        uint8_t *mem = VirtualAlloc(NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        FILE *f = _wfopen(argv[4], L"rb");
+        if (!mem || !f || !fread(mem, 1, size, f) || argc < 7 || !load_frame(argv[6], fr)) return 3;
+        fclose(f);
+        g_ds_test = mem + ds;
+        for (int y = 0; y < GH; y++) memcpy(Fraw[y], fr[y], GW * 4);
+        for (int y = 0; y < GH; y++) for (int x = 0; x < GW; x++) Fraw[y][x] &= 0xFFFFFF;
+        LARGE_INTEGER q, t0, t1;
+        QueryPerformanceFrequency(&q);
+        QueryPerformanceCounter(&t0);
+        clean_locate();
+        QueryPerformanceCounter(&t1);
+        if (g_clean_at) printf("LOCATE %#zx misses %d in %.1f ms\n", (size_t)(g_clean_at - mem), clean_misses(g_clean_at),
+                               (t1.QuadPart - t0.QuadPart) * 1000.0 / q.QuadPart);
+        else printf("LOCATE none in %.1f ms\n", (t1.QuadPart - t0.QuadPart) * 1000.0 / q.QuadPart);
+        return 0;
     }
     if (!wcscmp(argv[3], L"--paras")) {          /* the story table as loaded, to compare builds */
         for (int i = 0; i < s_npara; i++) {
@@ -182,6 +219,7 @@ int wmain(int argc, wchar_t **argv)
             fseek(f, 54, SEEK_SET);
             if (fread(fr, 4, GW * GH, f) != GW * GH) return 4;
             fclose(f);
+            load_clean(argv[k]);
             read_frame((const uint8_t *)fr, GW * 4);
             if (k == argc - 1 && _wgetenv(L"SCROLL")) g_scroll = _wtoi(_wgetenv(L"SCROLL"));   /* wheel turned back */
             compose((uint8_t *)out, 1280 * 4, (const uint8_t *)fr, GW * 4, GW, GH, 1);
@@ -240,6 +278,7 @@ int wmain(int argc, wchar_t **argv)
     if (fread(frame, 4, GW * GH, f) != GW * GH) return 4;
     fclose(f);
     LARGE_INTEGER a, b, q;
+    load_clean(argv[3]);
     QueryPerformanceCounter(&a);
     read_frame((const uint8_t *)frame, GW * 4);
     QueryPerformanceCounter(&b); QueryPerformanceFrequency(&q);

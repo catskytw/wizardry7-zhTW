@@ -70,6 +70,7 @@ static void show(const uint8_t *src, int spitch, int fw, int fh, int game)
         LARGE_INTEGER a, b, q;
         QueryPerformanceCounter(&a);
         read_frame(src, spitch);
+        clean_locate();
         QueryPerformanceCounter(&b); QueryPerformanceFrequency(&q);
         double ms = (b.QuadPart - a.QuadPart) * 1000.0 / q.QuadPart;
         sum += ms;
@@ -96,7 +97,10 @@ static DWORD WINAPI worker(void *arg)
         AcquireSRWLockExclusive(&g_work_lock);
         Mail m = *mail_open();
         memset(&g_mail, 0, sizeof g_mail);
-        if (m.frame) { memcpy(frame, g_inbox, sizeof frame); g_have = 1; }
+        if (m.frame) {
+            memcpy(frame, g_inbox, sizeof frame); g_have = 1;
+            if ((g_has_clean = m.clean)) memcpy(g_clean, g_inclean, sizeof g_clean);
+        }
         ReleaseSRWLockExclusive(&g_mail_lock);
         m.f7 += panel_key_pressed();
         if (g_real && g_have) {
@@ -136,8 +140,11 @@ static void present(void)
         work_release();
         return;
     }
-    mail_open()->frame = 1;
+    Mail *box = mail_open();
+    box->frame = 1;
     for (int y = 0; y < GH; y++) memcpy(g_inbox[y], (const uint8_t *)g_stage->pixels + y * g_stage->pitch, GW * 4);
+    const uint8_t *clean = g_clean_at;       /* read here, while the game stands still */
+    if ((box->clean = clean != NULL)) memcpy(g_inclean, clean, CLEAN_SIZE);
     mail_close();
     QueryPerformanceCounter(&b); QueryPerformanceFrequency(&q);
     double ms = (b.QuadPart - a.QuadPart) * 1000.0 / q.QuadPart;
