@@ -128,6 +128,24 @@ PART	BASE	底座
 
 # 戰鬥結束與升級
 EVERY SURVIVOR EARNS {n} EXP	生還者各得 {n} 點經驗值
+EACH SHARE OF LOOT WORTH {n} GOLD	每份戰利品價值 {n} 金幣
+YOU FOUND {n} {item}	你找到 {n} {item}
+{who}, YOU MADE A FIGHTER LEVEL!	{who}，你的戰士等級提升了！
+{who}, YOU MADE A MAGE LEVEL!	{who}，你的法師等級提升了！
+{who}, YOU MADE A PRIEST LEVEL!	{who}，你的牧師等級提升了！
+{who}, YOU MADE A THIEF LEVEL!	{who}，你的盜賊等級提升了！
+{who}, YOU MADE A RANGER LEVEL!	{who}，你的遊俠等級提升了！
+{who}, YOU MADE A ALCHEMIST LEVEL!	{who}，你的鍊金術士等級提升了！
+{who}, YOU MADE A BARD LEVEL!	{who}，你的吟遊詩人等級提升了！
+{who}, YOU MADE A PSIONIC LEVEL!	{who}，你的心靈術士等級提升了！
+{who}, YOU MADE A VALKYRIE LEVEL!	{who}，你的女武神等級提升了！
+{who}, YOU MADE A BISHOP LEVEL!	{who}，你的主教等級提升了！
+{who}, YOU MADE A LORD LEVEL!	{who}，你的領主等級提升了！
+{who}, YOU MADE A SAMURAI LEVEL!	{who}，你的武士等級提升了！
+{who}, YOU MADE A MONK LEVEL!	{who}，你的武僧等級提升了！
+{who}, YOU MADE A NINJA LEVEL!	{who}，你的忍者等級提升了！
+{who}, YOU MADE A NEW LEVEL!	{who}，你的等級提升了！
+{who}, YOU MADE AN ALCHEMIST LEVEL!	{who}，你的鍊金術士等級提升了！
 YOU GAINED {n} HIT POINT!	生命值增加了 {n} 點！
 YOU GAINED {n} HIT POINTS!	生命值增加了 {n} 點！
 

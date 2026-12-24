@@ -2608,3 +2608,6 @@ YOU LEARNED A NEW MAGE SPELL!	你學會了新的法師咒語！
 YOU LEARNED A NEW PRIEST SPELL!	你學會了新的牧師咒語！
 YOU LEARNED A NEW ALCHEMIST SPELL!	你學會了新的鍊金術士咒語！
 YOU LEARNED A NEW PSIONIC SPELL!	你學會了新的心靈術士咒語！
+Mail & Fine Leathers	鎖鏈甲與精製皮甲
+Belcanzor's	貝爾坎佐的
+Magik Emporium	魔法商行
