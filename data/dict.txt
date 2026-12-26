@@ -2611,3 +2611,7 @@ YOU LEARNED A NEW PSIONIC SPELL!	你學會了新的心靈術士咒語！
 Mail & Fine Leathers	鎖鏈甲與精製皮甲
 Belcanzor's	貝爾坎佐的
 Magik Emporium	魔法商行
+COPYRIGHT (C) 1992 BY	版權所有 (C) 1992
+SIR-TECH SOFTWARE, INC. AND	SIR-TECH SOFTWARE, INC. 與
+DAVID W. BRADLEY	DAVID W. BRADLEY
+ALL RIGHTS RESERVED.	保留一切權利。
