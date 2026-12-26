@@ -72,6 +72,7 @@ PART	BASE	底座
 {who} BEWILDERED!	{who} 一臉茫然！
 {who} SUFFOCATED!	{who} 窒息而死！
 {who} CAPTURED!	{who} 被抓走了！
+{who} IS UNAFFECTED!	{who} 不受影響！
 {who} UNAFFECTED!	{who} 絲毫不受影響！
 {who} VANISHES!	{who} 消失了！
 {who} APPEARS!	{who} 出現了！
@@ -126,6 +127,41 @@ PART	BASE	底座
 {who} RUNS	{who} 逃跑了
 {who} CHANGES EQUIPMENT	{who} 更換裝備
 
+# 接在名字後面的片語（字典裡單獨那句有譯文，前面多了名字就要靠句型）
+{who} DETECTS SOMETHING!	{who} 察覺到異狀！
+{who} COWERS IN FEAR!	{who} 畏縮恐懼！
+{who} DRAINED {n} {item}	{who} 被吸走 {n} 點{item}
+{who} DROWNED	{who} 溺斃
+{who} DIED!	{who} 死了！
+{who} MISSED!	{who} 沒打中！
+{who} VEGGIFIED!	{who} 淪為廢人！
+{who} BEHOLDEN!	{who} 受到控制！
+{who} REVIVED!	{who} 復活了！
+{who} LIVES!	{who} 復生！
+{who} REPLENISHED	{who} 已補滿
+{who} PROTECTED	{who} 受保護
+{who} RECEIVES THE BLESSING!	{who} 獲得祝福！
+{who} BLESSED AGAIN!	{who} 再度獲得祝福！
+{who} TURNS INVISIBLE!	{who} 化身隱形！
+{who} GAGS HELPLESSLY!	{who} 無助地作嘔！
+{who} STUMBLES BLINDLY!	{who} 盲目地踉蹌！
+{who} BABBLES AND FOAMS!	{who} 胡言亂語口吐白沫！
+{who} DANCES WILDLY!	{who} 狂亂地起舞！
+{who} LAUGHS HYSTERICALLY!	{who} 歇斯底里地大笑！
+{who} RUNS AMOK!	{who} 橫衝直撞！
+{who} UNDER HYPNOTIC CONTROL!	{who} 被催眠操控！
+{who} TURNS ON COMRADES!	{who} 轉而攻擊同伴！
+{who} DISPELLED!	{who} 被驅散！
+{who} BLINKS OUT!	{who} 瞬間消失！
+{who} BLINKS IN!	{who} 瞬間出現！
+{who} CALLS FOR HELP!	{who} 呼叫支援！
+{who} ADVANCES!	{who} 逼近了！
+{who} ADVANCE!	{who} 逼近了！
+{who} APPEAR!	{who} 現形！
+{who} IS ATTACKED!	{who} 被攻擊了！
+{who} IS BATTERED ABOUT!	{who} 被猛烈撞擊！
+{who} IS RIPPED TO SHREADS!!	{who} 被撕成了碎片！！
+
 # 戰鬥結束與升級
 EVERY SURVIVOR EARNS {n} EXP	生還者各得 {n} 點經驗值
 EACH SHARE OF LOOT WORTH {n} GOLD	每份戰利品價值 {n} 金幣
@@ -169,3 +205,18 @@ AMOUNT > {n}	金額 > {n}
 {who} STOLE SOME GOLD!	{who} 偷到一些金幣！
 {who} GOT CAUGHT!	{who} 被抓包了！
 YOU LEARNED A NEW {item} SPELL!	你學會了新的{item}法術！
+
+# 開場的手冊查驗畫面（訊息 1051–1053、1060–1069）。只翻題目，要輸入的字仍照手冊查。
+PLEASE TURN TO PAGE {n} OF YOUR	請翻到手冊第 {n} 頁，
+MANUAL AND ENTER THE FIRST WORD	輸入下列位置的第一個單字：
+MANUAL AND ENTER THE SECOND WORD	輸入下列位置的第二個單字：
+MANUAL AND ENTER THE THIRD WORD	輸入下列位置的第三個單字：
+MANUAL AND ENTER THE FOURTH WORD	輸入下列位置的第四個單字：
+MANUAL AND ENTER THE FIFTH WORD	輸入下列位置的第五個單字：
+MANUAL AND ENTER THE SIXTH WORD	輸入下列位置的第六個單字：
+MANUAL AND ENTER THE SEVENTH WORD	輸入下列位置的第七個單字：
+MANUAL AND ENTER THE EIGHTH WORD	輸入下列位置的第八個單字：
+MANUAL AND ENTER THE NINTH WORD	輸入下列位置的第九個單字：
+MANUAL AND ENTER THE TENTH WORD	輸入下列位置的第十個單字：
+# 第三行有兩個數字，{n} 只能用一次，段落那個用 {x}
+LOCATED IN PARAGRAPH {x} LINE {n}	第 {x} 段第 {n} 行
