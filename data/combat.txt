@@ -120,6 +120,15 @@ PART	BASE	底座
 {who} SQUIRTS {x}	{who} 噴出{x}
 {who} SCREAMS!	{who} 發出尖叫！
 {who} CRIES!	{who} 發出嘶吼！
+{who} BACKSTAB {x}	{who} 用{x}背刺
+{who} BACKSTAB	{who} 背刺
+{who} SURPRISE {x}	{who} 用{x}偷襲
+{who} SURPRISE	{who} 偷襲
+YOU INCREASED {item}!	你的{item}提升了！
+{who} INCREASED {item}!	{who} 的{item}提升了！
+{n} {who} Died!	{n} 個{who}死了！
+{who} Died!	{who} 死了！
+or {x}?	還是{x}？
 {who} MISSES	{who} 沒有打中
 {who} ADVANCES	{who} 向前逼近
 {who} RETREATS	{who} 向後退開
