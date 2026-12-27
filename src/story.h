@@ -27,7 +27,7 @@ static int s_npara;
 #define MAXFILL 32                              /* letters and words one slot may hold */
 #define MAXFILLWORDS 5
 #define MAXTMPL 256
-#define MAXNAME 128
+#define MAXNAME 512
 /* lit[0], slot 1, lit[1], slot 2, ...: the fixed pieces of a sentence; the first and last may be empty */
 typedef struct { char *lit[MAXSLOT + 1]; int ln[MAXSLOT + 1], nslot, total; wchar_t *zh; } Tmpl;
 static Tmpl s_tmpl[MAXTMPL];
