@@ -226,6 +226,27 @@ static void tidy_spaces(Sentence *s)
     s->len = n;
 }
 
+/* the Chinese of rule r for a line it matched */
+static void apply_rule(const Text *t, const Parse *p, int r, Sentence *s)
+{
+    uint32_t col = t->col[p->word[p->literal < 0 ? 0 : p->literal].from];
+    for (const wchar_t *z = g_rule[r].zh; *z && s->len < MAXOUT - 2;) {
+        int slot = -1;
+        for (int k = 0; k < 5 && slot < 0; k++) {
+            int n = 0;
+            while (g_slot[k][n] && z[n] == (wchar_t)g_slot[k][n]) n++;
+            if (!g_slot[k][n]) { slot = k; z += n; }
+        }
+        if (slot < 0) { wchar_t one[2] = { *z++, 0 }; add_wide(s, one, col); continue; }
+        int from = p->word[p->a[slot]].from + p->head[slot], to = p->word[p->b[slot] - 1].to - p->tail[slot];
+        if (p->head[slot]) { wchar_t open[8] = { 0 }; for (int i = 0; i < p->head[slot] && i < 7; i++) open[i] = (unsigned char)t->ch[from - p->head[slot] + i]; if (wcscmp(open, L"(")) add_wide(s, open, col); }
+        if (slot == 2) add_chars(s, t, from, to);
+        else if (slot == 3) add_wide(s, part_name(t, from, to), t->col[from]);
+        else add_name(s, t, from, to, slot == 4);
+    }
+    tidy_spaces(s);
+}
+
 static int make_sentence(const Text *t, Sentence *s)
 {
     Parse p = { 0 };
@@ -261,22 +282,7 @@ static int make_sentence(const Text *t, Sentence *s)
     for (int r = 0; r < g_nrule; r++) {
         p.literal = -1;
         if (!match_rule(t, g_rule[r].en, 0, &p)) continue;
-        uint32_t col = t->col[p.word[p.literal < 0 ? 0 : p.literal].from];
-        for (const wchar_t *z = g_rule[r].zh; *z && s->len < MAXOUT - 2;) {
-            int slot = -1;
-            for (int k = 0; k < 5 && slot < 0; k++) {
-                int n = 0;
-                while (g_slot[k][n] && z[n] == (wchar_t)g_slot[k][n]) n++;
-                if (!g_slot[k][n]) { slot = k; z += n; }
-            }
-            if (slot < 0) { wchar_t one[2] = { *z++, 0 }; add_wide(s, one, col); continue; }
-            int from = p.word[p.a[slot]].from + p.head[slot], to = p.word[p.b[slot] - 1].to - p.tail[slot];
-            if (p.head[slot]) { wchar_t open[8] = { 0 }; for (int i = 0; i < p.head[slot] && i < 7; i++) open[i] = (unsigned char)t->ch[from - p.head[slot] + i]; if (wcscmp(open, L"(")) add_wide(s, open, col); }
-            if (slot == 2) add_chars(s, t, from, to);
-            else if (slot == 3) add_wide(s, part_name(t, from, to), t->col[from]);
-            else add_name(s, t, from, to, slot == 4);
-        }
-        tidy_spaces(s);
+        apply_rule(t, &p, r, s);
         return 1;
     }
     /* no sentence for it: the words recognised on screen, the rest as written, closely set */

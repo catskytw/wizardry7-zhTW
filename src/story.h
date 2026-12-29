@@ -467,6 +467,18 @@ static int story_lookup(const char *s, int n, wchar_t *zh, int zmax)
         zh[zmax - 1] = 0;
         return 1;
     }
+    /* a sentence the game split over two messages ("...Yamo to" + "me..."): the second is too short to be found
+     * by itself, so it is taken when it is exactly what is left after the one before it */
+    if (nm && nm < 32) {
+        int k = 0;
+        for (int i = 1; i < nm; i++)
+            if (m[i].to > m[k].to) k = i;
+        int next = m[k].para + 1, rest = n - m[k].to;
+        if (rest >= 2 && rest < 8 && next < s_npara && s_para[next].len == rest && !memcmp(s + m[k].to, s_para[next].key, rest)) {
+            M c = { next, m[k].to, n };
+            m[nm++] = c;
+        }
+    }
     int covered = 0;
     for (int k = 0; k < nm; k++) covered += m[k].to - m[k].from;
     if (covered * 100 < n * 85) return 0;
@@ -566,6 +578,43 @@ static int tmpl_lookup(const char *text, const char *s, int n, wchar_t *zh, int 
     return out > 0;
 }
 
+/* A fighting message in the script's big letters ("Rattkin advance!"): the sentences of combat.txt, only when
+ * they name somebody the word list knows (or a boss spelled out between stars). */
+static int shout_lookup(const char *text, wchar_t *zh, int zmax)
+{
+    static Text t;
+    static Sentence s;
+    Parse p = { 0 };
+    t.n = 0;
+    for (; *text && t.n < MAXCHARS; text++) { t.col[t.n] = s_ink; t.ch[t.n++] = (char)toupper((unsigned char)*text); }
+    if (*text && *text != ' ') return 0;
+    while (t.n && t.ch[t.n - 1] == ' ') t.n--;
+    for (int i = 0; i < t.n;) {
+        if (t.ch[i] == ' ') { i++; continue; }
+        p.word[p.nword].from = i;
+        while (i < t.n && t.ch[i] != ' ') i++;
+        p.word[p.nword++].to = i;
+    }
+    if (p.nword < 2) return 0;
+    if (!g_rules_read) load_rules();
+    for (int r = 0; r < g_nrule; r++) {
+        if (!strstr(g_rule[r].en, "{who}")) continue;
+        p.literal = -1;
+        if (!match_rule(&t, g_rule[r].en, 0, &p) || p.literal < 0) continue;
+        int from = p.word[p.a[0]].from + p.head[0], len = p.word[p.b[0] - 1].to - p.tail[0] - from;
+        int known = len > 2 && t.ch[from] == '*' && t.ch[from + len - 1] == '*';
+        for (int i = 0; i < g_nent && !known; i++)
+            known = !g_ent[i].n2 && g_ent[i].n == len && !memcmp(g_ent[i].en, t.ch + from, len);
+        if (!known) continue;
+        s.len = 0;
+        apply_rule(&t, &p, r, &s);
+        wcsncpy(zh, s.zh, zmax - 1);
+        zh[zmax - 1] = 0;
+        return s.len > 0;
+    }
+    return 0;
+}
+
 /* the script is drawn in yellow; fades use darker shades with green a little below red */
 static int story_colour(uint32_t c)
 {
@@ -653,7 +702,8 @@ static void story_recognise(void)
             if (line[k].x1 > bk->x1) bk->x1 = line[k].x1;
         }
         int n = story_key(text, key, sizeof key);
-        int ok = n >= 2 && (story_lookup(key, n, bk->zh, 600) || tmpl_lookup(text, key, n, bk->zh, 600));
+        int ok = n >= 2 && ((j == i + 1 && shout_lookup(text, bk->zh, 600)) || story_lookup(key, n, bk->zh, 600) ||
+                            tmpl_lookup(text, key, n, bk->zh, 600));
         if (g_debug) logf_("story %s: %s", ok ? "translated" : "UNTRANSLATED", text);
         if (ok) { s_nblock++; record_dump(); }
         i = j;
